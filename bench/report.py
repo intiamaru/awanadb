@@ -68,6 +68,38 @@ if runs:
     L += ["", "Load is each engine's fastest documented path that we could script: CSV import for awanadb and Kuzu/LadybugDB, batched `UNWIND` over the driver for Neo4j and FalkorDB (their offline bulk importers would be faster).",
           "Memory is the process's resident memory for awanadb, peak resident memory of the benchmark process for the embedded engines, and the container's memory for the Docker engines.", ""]
 
+big = [(label, load("x5_" + key)) for key, label in ENGINES]
+big = [(label, r) for label, r in big if r]
+if big:
+    L += ["## The same workload, five times larger", "",
+          "500,000 people and 11.7 million `FOLLOWS` edges. Median milliseconds.", "",
+          "| Query | " + " | ".join(l for l, _ in big) + " |", "|---|" + "---:|" * len(big)]
+    for i, q in enumerate(big[0][1]["queries"]):
+        vals = [float(r["queries"][i]["median_ms"]) if r["queries"][i].get("median_ms") not in (None, "None") else None for _, r in big]
+        best = min(v for v in vals if v is not None)
+        L += [f"| {q['name']} | " + " | ".join("—" if v is None else f"**{ms(v)}**" if v == best else ms(v) for v in vals) + " |"]
+    L += ["", "| | Load (s) | On disk (MB) | Memory after load (MB) | Memory after queries (MB) |", "|---|---:|---:|---:|---:|"]
+    for label, r in big:
+        if "load_seconds" in r:
+            L += [f"| {label} | {r['load_seconds']} | {r['disk_mb']} | {r['mem_after_load_mb']} | {r['mem_after_queries_mb']} |"]
+    L += ["", "Five times the data, about five times the time on the scans (q1, q2, q4, q8); the lookups and short traversals barely move. "
+          "On q7 Kuzu is ahead at this size. awanadb's memory after the queries is its mapped segment (which the system can reclaim) plus what the "
+          "aggregations over 11.7 million edges allocated; it does not return that to the system afterwards. Neo4j and FalkorDB were not run at this size.", ""]
+
+wr = load("writes")
+if wr:
+    L += ["## Writes and concurrent reads (awanadb only)", "",
+          "Over HTTP, every commit synced to disk (`F_FULLFSYNC` on macOS). Clients are separate processes.", "",
+          "| | per second |", "|---|---:|",
+          f"| Single-statement transactions, one client | {wr['single_tx_per_s_one_client']:,} |",
+          f"| Single-statement transactions, eight clients on eight tenants | {wr['single_tx_per_s_eight_tenants']:,} |",
+          f"| Nodes created in batches of 5,000 (`UNWIND`) | {wr['batched_nodes_per_s']:,} |",
+          f"| Edges created in batches of 5,000 (two index lookups each) | {wr['batched_edges_per_s']:,} |",
+          f"| One-hop reads by key, one client | {wr['reads_per_s_one_client']:,} |",
+          f"| One-hop reads by key, eight clients | {wr['reads_per_s_eight_clients']:,} |", "",
+          f"A checkpoint of the 400,000 rows written above took {wr['checkpoint_s_400k_rows']} s. "
+          "A tenant has one writer at a time; tenants write independently. The clients are Python, so these are floors for the server.", ""]
+
 ten = [(l, load(k)) for k, l in [("tenants_awana", "awanadb"), ("tenants_falkordb", "FalkorDB")]]
 ten = [(l, t) for l, t in ten if t]
 if ten:
@@ -134,3 +166,81 @@ if rag:
           "- Recall depends on the extraction and the embedder. The engine's part is doing the whole pipeline in milliseconds.", ""]
 (HERE / "RESULTS.md").write_text("\n".join(L) + "\n")
 print("\n".join(L))
+
+# ── the short version, written into the README between its markers ──
+S = []
+by = {label: r for label, r in runs}
+if runs:
+    pick = [("q9", "Point lookup by key"), ("q10", "Who a person follows"), ("q13", "Count 3-hop paths from a person"), ("q14", "Shortest path"),
+            ("q7", "Count every 2-hop path (55.9 M)"), ("q1", "Top 3 most followed"), ("q4", "People aged 30–40 by country")]
+    cols = [l for l in ["awanadb (in process)", "awanadb (HTTP)", "Kuzu", "Neo4j", "FalkorDB"] if l in by]
+    S += ["**Query latency**, 100,000 people and 2.34 million edges, median ms:", "", "| | " + " | ".join(cols) + " |", "|---|" + "---:|" * len(cols)]
+    for key, title in pick:
+        vals = [next(float(q["median_ms"]) for q in by[c]["queries"] if q["name"].split()[0] == key) for c in cols]
+        S += [f"| {title} | " + " | ".join(f"**{ms(v)}**" if v == min(vals) else ms(v) for v in vals) + " |"]
+    nq = len(runs[0][1]["queries"])
+    ours = [j for j, (l, _) in enumerate(runs) if l.startswith("awanadb")]
+    wins = sum(1 for i in range(nq) if min(range(len(runs)), key=lambda j: float(runs[j][1]["queries"][i]["median_ms"])) in ours)
+    S += ["", f"awanadb is the fastest on {wins} of the {nq} queries of the benchmark; the last row is one it loses.", ""]
+if ten:
+    a, f = ten[0][1], ten[-1][1]
+    S += [f"**{a['tenants']:,} small tenants**: awanadb uses {a['mb_at_end']:.0f} MB of memory (FalkorDB: {f['mb_at_end']:.0f} MB), "
+          f"{a['disk_mb']:.0f} MB of disk, restarts in {a['restart_seconds'] * 1000:.0f} ms, and answers the first query on a closed tenant in {a['first_query_per_tenant']['p50_ms']} ms.", ""]
+if rag:
+    S += ["**GraphRAG retrieval** on the HippoRAG 2 splits (recall@5, bge-base embeddings, no LLM at question time):", "",
+          "| | awanadb, one call | p50 | quipu (Postgres), same data | p50 | dense only (awanadb) |", "|---|---:|---:|---:|---:|---:|"]
+    for f in rag:
+        d = json.loads(f.read_text())
+        c = d["configs"]
+        if "engine" not in c:
+            continue
+        q = HERE / "quipu" / f"{d['dataset']}.json"
+        q1 = HERE / "quipu" / f"{d['dataset']}_single_client.json"
+        qr = json.loads(q.read_text()).get("hipporag2", {}).get("recall@5", "—") if q.exists() else "—"
+        ql = json.loads(q1.read_text()).get("hipporag2", {}).get("p50_ms") if q1.exists() else None
+        S += [f"| {d['dataset']} | **{c['engine']['recall@5']}** | {c['engine']['p50_ms']} ms | {qr} | {f'{ql:,.0f} ms' if ql else '—'} | {c.get('dense', {}).get('recall@5', '—')} |"]
+    S += [""]
+readme = HERE.parent / "README.md"
+t = readme.read_text()
+a, b = "<!-- bench:start -->", "<!-- bench:end -->"
+if a in t and b in t:
+    readme.write_text(t[:t.index(a) + len(a)] + "\n" + "\n".join(S) + t[t.index(b):])
+
+# ── the landing page's tables, between its markers ──
+site = HERE.parent / "site" / "index.html"
+if site.exists() and runs:
+    h = site.read_text()
+
+    def put(tag, body):
+        global h
+        a, b = f"<!-- {tag} -->", f"<!-- /{tag} -->"
+        if a in h and b in h:
+            h = h[:h.index(a) + len(a)] + body + h[h.index(b):]
+
+    cols = [l for l in ["awanadb (in process)", "awanadb (HTTP)", "Kuzu", "Neo4j", "FalkorDB"] if l in by]
+    rows = [("q9", "Point lookup by key"), ("q10", "Who a person follows"), ("q12", "Distinct friends of friends"), ("q13", "Count 3-hop paths from a person"),
+            ("q14", "Shortest path between two people"), ("q7", "Count every 2-hop path (55.9 million)"), ("q1", "Top 3 most followed (2.3M edges)"), ("q4", "People aged 30–40 by country")]
+    out = []
+    for key, title in rows:
+        vals = [next(float(q["median_ms"]) for q in by[c]["queries"] if q["name"].split()[0] == key) for c in cols]
+        out.append(f"      <tr><td>{title}</td>" + "".join(f'<td class="win">{ms(v)}</td>' if v == min(vals) else f"<td>{ms(v)}</td>" for v in vals) + "</tr>")
+    put("bench:rows", "\n" + "\n".join(out) + "\n")
+    w = OUT / "graphrag_2wikimultihopqa.json"
+    if w.exists():
+        c = json.loads(w.read_text())["configs"]
+        qd = json.loads((HERE / "quipu" / "2wikimultihopqa.json").read_text())["hipporag2"]
+        q1 = json.loads((HERE / "quipu" / "2wikimultihopqa_single_client.json").read_text())["hipporag2"]
+        r = [("Text search (BM25)", c["bm25"]["recall@5"], f"{c['bm25']['p50_ms']} ms", ""), ("Vector search", c["dense"]["recall@5"], f"{c['dense']['p50_ms']} ms", ""),
+             ("<b>awanadb, one <code>graph.retrieve</code> call</b>", c["engine"]["recall@5"], f"{c['engine']['p50_ms']:.1f} ms", ' class="win"'),
+             ("The same pipeline in Postgres (pgvector + SQL)", qd["recall@5"], f"{q1['p50_ms']:,.0f} ms", "")]
+        put("rag:rows", "\n" + "\n".join(f"          <tr><td>{t}</td><td{k}>{v}</td><td{k}>{l}</td></tr>" for t, v, l, k in r) + "\n")
+        put("rag:ms", f"{c['engine']['p50_ms']:.0f}")
+        others = []
+        for name, title in (("hotpotqa", "HotpotQA"), ("musique", "MuSiQue")):
+            f = OUT / f"graphrag_{name}.json"
+            if f.exists() and "engine" in json.loads(f.read_text())["configs"]:
+                e = json.loads(f.read_text())["configs"]["engine"]
+                others.append(f"{title}: {e['recall@5']} at {e['p50_ms']:.1f} ms")
+        put("rag:note", "1,000 questions, bge-base embeddings (110 M parameters), no LLM at question time. " + ("Same call on " + "; ".join(others) + ". " if others else "")
+            + "The HippoRAG 2 paper reports 90.4 on this dataset with a 7 B-parameter embedder and an LLM filtering the facts; this table is about what the engine adds, with the model held fixed.")
+    site.write_text(h)

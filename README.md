@@ -101,7 +101,31 @@ and searches them.
 
 Full tables, scripts and caveats: [bench/RESULTS.md](bench/RESULTS.md). One laptop, small graphs.
 
-⟪readme_bench⟫
+<!-- bench:start -->
+**Query latency**, 100,000 people and 2.34 million edges, median ms:
+
+| | awanadb (in process) | awanadb (HTTP) | Kuzu | Neo4j | FalkorDB |
+|---|---:|---:|---:|---:|---:|
+| Point lookup by key | **0.003** | 0.061 | 1.56 | 0.91 | 0.34 |
+| Who a person follows | **0.005** | 0.065 | 0.93 | 1.41 | 0.38 |
+| Count 3-hop paths from a person | **0.045** | 0.11 | 7.17 | 6.70 | 0.69 |
+| Shortest path | **0.28** | 0.35 | 2.69 | 1.47 | 0.43 |
+| Count every 2-hop path (55.9 M) | 2.97 | **2.35** | 5.60 | 6996 | 1434 |
+| Top 3 most followed | 45.3 | **42.7** | 110 | 646 | 553 |
+| People aged 30–40 by country | 4.64 | 4.51 | **2.95** | 36.2 | 8.18 |
+
+awanadb is the fastest on 13 of the 14 queries of the benchmark; the last row is one it loses.
+
+**2,000 small tenants**: awanadb uses 17 MB of memory (FalkorDB: 360 MB), 55 MB of disk, restarts in 30 ms, and answers the first query on a closed tenant in 0.395 ms.
+
+**GraphRAG retrieval** on the HippoRAG 2 splits (recall@5, bge-base embeddings, no LLM at question time):
+
+| | awanadb, one call | p50 | quipu (Postgres), same data | p50 | dense only (awanadb) |
+|---|---:|---:|---:|---:|---:|
+| 2wikimultihopqa | **83.3** | 5.42 ms | 77.2 | 1,354 ms | 71.0 |
+| hotpotqa | **90.7** | 5.95 ms | — | 1,308 ms | 88.2 |
+| musique | **60.5** | 6.22 ms | 57.4 | 1,260 ms | 53.8 |
+<!-- bench:end -->
 
 ## How it works
 

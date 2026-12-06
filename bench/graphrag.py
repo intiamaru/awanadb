@@ -26,7 +26,7 @@ def rss_mb(pid):
     return int(subprocess.check_output(["ps", "-o", "rss=", "-p", str(pid)]).split()[0]) / 1024
 
 
-def load_inputs(dataset, quipu, n):
+def load_inputs(dataset, quipu, n, queries=None):
     sys.path.insert(0, str(quipu / "bench"))
     from datasets import load
     qs, passages = load(dataset, n)
@@ -55,7 +55,7 @@ def load_inputs(dataset, quipu, n):
                 names.setdefault(r[s].lower().strip(), r[s])
     facts = sorted({r["fact"] for k in pids for r in ex[k]["relations"]})
     try:
-        qvec = emb("query", [q["question"] for q in qs])
+        qvec = np.load(queries) if queries else emb("query", [q["question"] for q in qs])
     except KeyError:
         qvec = None  # the questions are not embedded yet: the graph can be built, not evaluated
     out = {
@@ -205,6 +205,7 @@ def main():
     ap.add_argument("--n", type=int, default=1000)
     ap.add_argument("--configs", default="bm25,dense,hipporag2,graph,one_call")
     ap.add_argument("--out", type=Path, default=None)
+    ap.add_argument("--queries", type=Path, default=None, help="question vectors (.npy), when they are not in the embedding cache")
     ap.add_argument("--dump-queries", type=Path, default=None, help="save the question vectors (.npy) for other harnesses")
     a = ap.parse_args()
 
@@ -218,7 +219,7 @@ def main():
             except OSError:
                 time.sleep(0.05)
         admin = Admin(f"http://127.0.0.1:{port}", "bench", timeout=3600)
-        d = load_inputs(a.dataset, a.quipu, a.n)
+        d = load_inputs(a.dataset, a.quipu, a.n, a.queries)
         print(f"{a.dataset}: {len(d['pids'])} passages, {len(d['ekeys'])} entities, {len(d['facts'])} facts, {len(d['qs'])} questions", flush=True)
         if a.dump_queries and d["qvec"] is not None:
             np.save(a.dump_queries, d["qvec"])

@@ -20,7 +20,7 @@ Stated plainly, so nobody finds them in production.
   tenants are not affected. Sized for tenants up to a few gigabytes.
 - Writes since the last checkpoint live in memory (and in the log). The server checkpoints a
   tenant on its own when its log passes 64 MB. A bulk load needs memory in
-  proportion to the load: about 400 MB at peak for 100,000 nodes and 2.7 million edges.
+  proportion to the load: about 1.6 GB at peak for 500,000 nodes and 13.7 million edges.
 - One writer at a time per tenant. Many readers.
 - Vector and text indexes cover new rows after the next checkpoint; until then new rows are
   searched by scan, so results stay correct and get slower as unindexed rows pile up.
@@ -32,5 +32,8 @@ Stated plainly, so nobody finds them in production.
 - Vectors travel as JSON arrays.
 
 ## Tested scale
-- 100,000 nodes and 2.7 million edges per tenant in the query benchmark; 145,000 nodes with
+- 500,000 nodes and 13.7 million edges per tenant in the query benchmark; 290,000 nodes with
   768-dimension vectors in the retrieval benchmark. Larger sizes should work and are not measured yet.
+- Durable single-statement commits run at a few hundred per second on a laptop SSD (one disk sync
+  each); batch the writes (`UNWIND`) for bulk work.
+- After large aggregations the server keeps the memory it allocated instead of returning it to the system.

@@ -151,7 +151,7 @@ info["disk_mb"] = round(size() / 1e6, 1)
 info["mem_after_load_mb"] = round(mem(), 1)
 
 results = []
-for q in workload():
+for q in workload(int(os.environ.get("BENCH_PERSONS", "100000"))):
     text = q["dialects"].get(dialect, q["query"])
     times, first, err = [], None, None
     for _ in range(q["repeat"]):

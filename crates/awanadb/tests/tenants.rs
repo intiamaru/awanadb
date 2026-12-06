@@ -39,6 +39,8 @@ fn tenants_are_isolated_limited_and_closed_when_idle() {
 /// A bug in the engine (a panic) while serving one tenant must not take the process down or
 /// leave that tenant half-written: the caller gets an error, the tenant comes back at its last
 /// committed state, and the other tenants never notice.
+/// Debug builds only: the procedure that provokes the panic does not exist in a release build.
+#[cfg(debug_assertions)]
 #[test]
 fn a_panic_is_contained_to_one_request() {
     let d = tempfile::tempdir().unwrap();
