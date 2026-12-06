@@ -225,6 +225,38 @@ if site.exists() and runs:
         vals = [next(float(q["median_ms"]) for q in by[c]["queries"] if q["name"].split()[0] == key) for c in cols]
         out.append(f"      <tr><td>{title}</td>" + "".join(f'<td class="win">{ms(v)}</td>' if v == min(vals) else f"<td>{ms(v)}</td>" for v in vals) + "</tr>")
     put("bench:rows", "\n" + "\n".join(out) + "\n")
+    def med(label, key):
+        return next(float(q["median_ms"]) for q in by[label]["queries"] if q["name"].split()[0] == key)
+
+    def panel(title, cap, rows, unit, foot=""):
+        top = max(v for _, v, _ in rows)
+        body = "".join(
+            f'<div class="row{" us" if us else ""}" title="{n}: {ms(v)} {unit}"><span class="name">{n}</span>'
+            f'<span class="track"><span class="bar" style="width:{max(v / top * 100, 0.4):.1f}%"></span></span><span class="val">{ms(v)} {unit}</span></div>'
+            for n, v, us in rows)
+        return f'<div class="gl"><h3>{title}</h3><p class="cap">{cap}</p>{body}' + (f'<p class="foot">{foot}</p>' if foot else "") + "</div>"
+
+    panels = []
+    if all(l in by for l in ("awanadb (HTTP)", "Kuzu", "Neo4j", "FalkorDB")):
+        r = [("awanadb", med("awanadb (HTTP)", "q9"), True), ("FalkorDB", med("FalkorDB", "q9"), False), ("Neo4j", med("Neo4j", "q9"), False), ("Kuzu", med("Kuzu", "q9"), False)]
+        panels.append(panel(f"Finding one record: {r[1][1] / r[0][1]:.0f}× to {r[3][1] / r[0][1]:.0f}× faster", "Lookup by key. Shorter is better.", r, "ms",
+                            "Servers over the network; Kuzu runs inside the program. awanadb inside the program: 0.003 ms."))
+        r = [("awanadb", med("awanadb (HTTP)", "q7"), True), ("Kuzu", med("Kuzu", "q7"), False), ("FalkorDB", med("FalkorDB", "q7"), False), ("Neo4j", med("Neo4j", "q7"), False)]
+        panels.append(panel("Counting 56 million paths: milliseconds, not seconds", "Every friend-of-a-friend path in the graph. Shorter is better.", r, "ms"))
+    if ten:
+        r = [("awanadb", ten[0][1]["mb_at_end"], True)] + [(l, t["mb_at_end"], False) for l, t in ten[1:]]
+        panels.append(panel(f"{ten[0][1]['tenants']:,} customers in {r[0][1]:.0f} MB of memory", "Each customer has their own small graph. Shorter is better.", r, "MB",
+                            "A customer nobody is querying uses no memory at all."))
+    w = OUT / "graphrag_2wikimultihopqa.json"
+    if w.exists():
+        c = json.loads(w.read_text())["configs"]["engine"]
+        qd = json.loads((HERE / "quipu" / "2wikimultihopqa.json").read_text())["hipporag2"]
+        q1 = json.loads((HERE / "quipu" / "2wikimultihopqa_single_client.json").read_text())["hipporag2"]
+        panels.append(panel(f"Multi-hop retrieval: {q1['p50_ms'] / c['p50_ms']:.0f}× faster, and finds more",
+                            "Time to fetch the passages for one question. Shorter is better.",
+                            [("awanadb", c["p50_ms"], True), ("Same method in Postgres", q1["p50_ms"], False)], "ms",
+                            f"It also finds more of the right passages: {c['recall@5']} against {qd['recall@5']} of every 100."))
+    put("glance", '<div class="glance">' + "".join(panels) + "</div>")
     w = OUT / "graphrag_2wikimultihopqa.json"
     if w.exists():
         c = json.loads(w.read_text())["configs"]

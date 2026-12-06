@@ -101,6 +101,19 @@ footer .row{display:flex;gap:20px;flex-wrap:wrap;align-items:center;justify-cont
   nav .links a:not(.btn){display:none}
   .hero{padding-top:44px}
 }
+.glance{display:grid;grid-template-columns:repeat(2,1fr);gap:18px;margin:0 0 44px}
+@media(max-width:760px){.glance{grid-template-columns:1fr}}
+.gl{background:var(--card);border:1px solid var(--ink);padding:20px 22px 16px}
+.gl h3{margin:0 0 2px;font-size:19px;line-height:1.25;letter-spacing:-.01em}
+.gl .cap{color:var(--muted);font-size:13.5px;margin:0 0 14px}
+.gl .row{display:grid;grid-template-columns:150px 1fr 74px;align-items:center;gap:10px;padding:5px 0;font-size:14.5px}
+.gl .row:hover{background:color-mix(in srgb,var(--muted) 9%,transparent)}
+.gl .track{height:14px}
+.gl .bar{display:block;height:14px;min-width:3px;border-radius:0 4px 4px 0;background:color-mix(in srgb,var(--muted) 42%,transparent)}
+.gl .row.us .bar{background:var(--teal)}
+.gl .row.us .name{font-weight:600}
+.gl .val{text-align:right;font:500 13.5px "IBM Plex Mono",monospace}
+.gl .foot{color:var(--muted);font-size:13.5px;margin:10px 0 0}
 </style>
 </head>
 <body>
@@ -181,6 +194,7 @@ footer .row{display:flex;gap:20px;flex-wrap:wrap;align-items:center;justify-cont
 <section id="bench"><div class="wrap">
   <h2>Measured, with the conditions stated</h2>
   <p class="sub">A social graph of 100,000 people and 2.3 million edges on one laptop. Median milliseconds, lower is better. Every engine returned the same answers.</p>
+<!-- glance --><div class="glance"><div class="gl"><h3>Finding one record: 5× to 25× faster</h3><p class="cap">Lookup by key. Shorter is better.</p><div class="row us" title="awanadb: 0.061 ms"><span class="name">awanadb</span><span class="track"><span class="bar" style="width:3.9%"></span></span><span class="val">0.061 ms</span></div><div class="row" title="FalkorDB: 0.34 ms"><span class="name">FalkorDB</span><span class="track"><span class="bar" style="width:21.5%"></span></span><span class="val">0.34 ms</span></div><div class="row" title="Neo4j: 0.91 ms"><span class="name">Neo4j</span><span class="track"><span class="bar" style="width:58.5%"></span></span><span class="val">0.91 ms</span></div><div class="row" title="Kuzu: 1.56 ms"><span class="name">Kuzu</span><span class="track"><span class="bar" style="width:100.0%"></span></span><span class="val">1.56 ms</span></div><p class="foot">Servers over the network; Kuzu runs inside the program. awanadb inside the program: 0.003 ms.</p></div><div class="gl"><h3>Counting 56 million paths: milliseconds, not seconds</h3><p class="cap">Every friend-of-a-friend path in the graph. Shorter is better.</p><div class="row us" title="awanadb: 2.35 ms"><span class="name">awanadb</span><span class="track"><span class="bar" style="width:0.4%"></span></span><span class="val">2.35 ms</span></div><div class="row" title="Kuzu: 5.60 ms"><span class="name">Kuzu</span><span class="track"><span class="bar" style="width:0.4%"></span></span><span class="val">5.60 ms</span></div><div class="row" title="FalkorDB: 1434 ms"><span class="name">FalkorDB</span><span class="track"><span class="bar" style="width:20.5%"></span></span><span class="val">1434 ms</span></div><div class="row" title="Neo4j: 6996 ms"><span class="name">Neo4j</span><span class="track"><span class="bar" style="width:100.0%"></span></span><span class="val">6996 ms</span></div></div><div class="gl"><h3>2,000 customers in 17 MB of memory</h3><p class="cap">Each customer has their own small graph. Shorter is better.</p><div class="row us" title="awanadb: 16.6 MB"><span class="name">awanadb</span><span class="track"><span class="bar" style="width:4.6%"></span></span><span class="val">16.6 MB</span></div><div class="row" title="FalkorDB: 360 MB"><span class="name">FalkorDB</span><span class="track"><span class="bar" style="width:100.0%"></span></span><span class="val">360 MB</span></div><p class="foot">A customer nobody is querying uses no memory at all.</p></div><div class="gl"><h3>Multi-hop retrieval: 250× faster, and finds more</h3><p class="cap">Time to fetch the passages for one question. Shorter is better.</p><div class="row us" title="awanadb: 5.42 ms"><span class="name">awanadb</span><span class="track"><span class="bar" style="width:0.4%"></span></span><span class="val">5.42 ms</span></div><div class="row" title="Same method in Postgres: 1354 ms"><span class="name">Same method in Postgres</span><span class="track"><span class="bar" style="width:100.0%"></span></span><span class="val">1354 ms</span></div><p class="foot">It also finds more of the right passages: 83.3 against 77.2 of every 100.</p></div></div><!-- /glance -->
   <div class="tablewrap"><table>
     <thead><tr><th>Query</th><th>awanadb<br>in process</th><th>awanadb<br>HTTP</th><th>Kuzu<br>in process</th><th>Neo4j<br>Bolt</th><th>FalkorDB</th></tr></thead>
     <tbody>
