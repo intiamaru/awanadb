@@ -54,11 +54,15 @@ def load_inputs(dataset, quipu, n):
             for s in ("source", "target"):
                 names.setdefault(r[s].lower().strip(), r[s])
     facts = sorted({r["fact"] for k in pids for r in ex[k]["relations"]})
+    try:
+        qvec = emb("query", [q["question"] for q in qs])
+    except KeyError:
+        qvec = None  # the questions are not embedded yet: the graph can be built, not evaluated
     out = {
         "qs": qs, "pids": pids, "ptext": ptext, "pvec": emb("passage", ptext),
         "ekeys": list(names), "evec": emb("entity", list(names.values())),
         "facts": facts, "fvec": emb("fact", facts),
-        "qvec": emb("query", [q["question"] for q in qs]), "ex": ex,
+        "qvec": qvec, "ex": ex,
     }
     del vec, z, idx
     return out
@@ -133,7 +137,7 @@ def minmax(xs):
 def retrieve(db, cfg, question, qv, k=5):
     mode = cfg["mode"]
     if mode == "dense":
-        return [r[0] for r in db.query("CALL vector.search('Passage', 'emb', $q, $k) YIELD node RETURN node.pid", q=qv, k=k).rows]
+        return [r[0] for r in db.query("CALL vector.search('Passage', 'emb', $q, $k, $ef) YIELD node RETURN node.pid", q=qv, k=k, ef=cfg.get("ef", 0)).rows]
     if mode == "bm25":
         return [r[0] for r in db.query("CALL text.search('Passage', 'text', $t, $k) YIELD node RETURN node.pid", t=question, k=k).rows]
     if mode == "engine":
@@ -182,6 +186,7 @@ def E(eps=None, **kw):
 CONFIGS = {
     "bm25": {"mode": "bm25"},
     "dense": {"mode": "dense"},
+    "dense_ef40": {"mode": "dense", "ef": 40}, "dense_exact": {"mode": "dense", "ef": 1000000},
     "hipporag2": {"mode": "graph", "fact_k": 5, "link_k": 5, "passage_weight": 0.05},
     "graph": {"mode": "graph", "fact_k": 10, "link_k": 5, "passage_weight": 0.05},
     "one_call": {"mode": "one"},
@@ -215,7 +220,7 @@ def main():
         admin = Admin(f"http://127.0.0.1:{port}", "bench", timeout=3600)
         d = load_inputs(a.dataset, a.quipu, a.n)
         print(f"{a.dataset}: {len(d['pids'])} passages, {len(d['ekeys'])} entities, {len(d['facts'])} facts, {len(d['qs'])} questions", flush=True)
-        if a.dump_queries:
+        if a.dump_queries and d["qvec"] is not None:
             np.save(a.dump_queries, d["qvec"])
         report = {"dataset": a.dataset, "embedder": "BAAI/bge-base-en-v1.5", "idle_rss_mb": round(rss_mb(proc.pid), 1)}
         if a.out and a.out.exists():  # an evaluation of a graph built earlier keeps that build's numbers
@@ -228,7 +233,9 @@ def main():
         report["stats"] = db.stats()
         report["disk_mb"] = round(sum(f.stat().st_size for f in (a.data / "tenants" / a.dataset).rglob("*") if f.is_file()) / 2**20, 1)
         report["configs"] = {}
-        for name in a.configs.split(","):
+        if d["qvec"] is None:
+            print("  the question embeddings are not in the cache yet: built, not evaluated", flush=True)
+        for name in (a.configs.split(",") if d["qvec"] is not None else []):
             cfg, hit, lat = CONFIGS[name], {2: 0.0, 5: 0.0}, []
             for q, qv in zip(d["qs"], d["qvec"]):
                 qv = [float(x) for x in qv]

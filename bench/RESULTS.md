@@ -4,7 +4,8 @@ Everything here runs with the scripts in this directory. Read the conditions bef
 
 ## Conditions
 
-- One laptop: Apple M-series, 16 GB of memory, macOS. Not a server, not a quiet machine.
+- One laptop: Apple M-series, 16 GB of memory, macOS. Not a server.
+- Timings were taken while the machine ran nothing else heavy (a long job was paused for each measurement).
 - awanadb and Kuzu/LadybugDB run on the host. Neo4j and FalkorDB run in Docker (a Linux VM on macOS), which costs them some speed.
 - "in process" means the engine is a library inside the benchmark program: no socket, no JSON. Kuzu and LadybugDB are measured that way too, through their Python packages. "HTTP" is awanadb as a server, comparable with Neo4j (Bolt) and FalkorDB (Redis protocol).
 - Each query runs several times; the table shows the median. Queries marked ×N run with N different parameters.
@@ -51,6 +52,24 @@ Everything here runs with the scripts in this directory. Read the conditions bef
 Load is each engine's fastest documented path that we could script: CSV import for awanadb and Kuzu/LadybugDB, batched `UNWIND` over the driver for Neo4j and FalkorDB (their offline bulk importers would be faster).
 Memory is the process's resident memory for awanadb, peak resident memory of the benchmark process for the embedded engines, and the container's memory for the Docker engines.
 
+## Many small tenants
+
+2,000 tenants, each with its own graph of 200 nodes and 1,000 edges and an index on the key (`bench/tenants.py`). Then point traversals against tenants picked at random. awanadb keeps at most 256 tenants open (its default).
+
+| | awanadb | FalkorDB |
+|---|---:|---:|
+| Memory with every tenant created (MB) | 16.6 | 360.4 |
+| Memory per tenant (KB) | 8 | 185 |
+| Disk (MB) | 55.1 | not measured |
+| Server restart (s) | 0.03 | not measured |
+| First query on each tenant, p50 / p99 (ms) | 0.395 / 1.23 | 0.426 / 1.683 |
+| Query on a random tenant, p50 / p99 (ms) | 0.125 / 0.161 | 0.342 / 1.537 |
+| Query on 200 busy tenants, p50 / p99 (ms) | 0.061 / 0.072 | 0.348 / 1.428 |
+
+- For awanadb, the first query on a tenant includes opening it from disk: every one of those queries hits a closed tenant.
+- awanadb's memory grows with the number of open tenants, not with the number of tenants. FalkorDB keeps every graph in memory, as it is designed to; its figure is the server's own `used_memory`.
+- Neo4j Community has one user database, so this test cannot run on it; several databases need the Enterprise edition. Kuzu and LadybugDB are embedded, one database per directory, and leave tenancy to the application.
+
 ## Retrieval for GraphRAG
 
 The 1,000-question splits and corpora of HippoRAG 2 (arXiv:2502.14802). Metric: recall@5, the share of a question's supporting passages found in the top 5.
@@ -70,11 +89,11 @@ Latency is one retrieval, end to end over HTTP, one client, including sending th
 | **HippoRAG 2 pipeline, one `graph.retrieve` call** | 70.2 | 82.8 | 4.66 | 5.7 |
 | same, `eps: 1e-5` | 70.1 | 82.7 | 1.94 | 2.29 |
 
-| Same data on quipu (Postgres + pgvector, plpgsql PageRank) | recall@2 | recall@5 | p50 ms | p95 ms |
-|---|---:|---:|---:|---:|
-| hipporag2 | 64.4 | 77.2 | 2077 | 3043 |
-| graph | 63.2 | 78.0 | 1946 | 2897 |
-| graph_fuse | 62.4 | 72.3 | 2086 | 3050 |
+| Same data and vectors on quipu (Postgres + pgvector, PageRank in plpgsql) | recall@5 | p50 ms | p95 ms |
+|---|---:|---:|---:|
+| hipporag2 | 77.2 | 1354.1 | 1980.9 |
+
+quipu's recall is over the 1,000 questions; its latency is one client on the first 100 questions, with nothing else running, like awanadb's.
 
 | Published (HippoRAG 2 paper, other models) | recall@5 |
 |---|---:|
@@ -89,5 +108,7 @@ Reading these honestly:
 
 - The published HippoRAG 2 row uses a 7-billion-parameter embedder (NV-Embed-v2) and an LLM that filters facts for every question. The awanadb rows use a 110 M embedder and no LLM at question time. The gap to that row is the model, not the database; the comparison that isolates the engine is against quipu, which runs the same pipeline on the same vectors.
 - Our BM25 row lands within a point of the published BM25 row, which says the data and the metric match the paper's.
-- Recall depends on the extraction and the embedder. What the engine contributes is exact PageRank over the whole graph in milliseconds, where a SQL implementation has to bound the neighbourhood.
+- Search width matters more for multi-hop questions than usual: the passages a question needs sit in different regions of the vector space, and a narrow search settles in one. That is why awanadb's default width is 256. At width 40 awanadb's dense row matches quipu's, whose pgvector index searches at that width.
+- The pipeline's lead over quipu is not explained by search width (at quipu's widths awanadb still scores 82.5 on 2WikiMultihopQA). quipu bounds PageRank to a neighbourhood of the seeds and awanadb runs it over the whole graph; we have not isolated how much of the difference that accounts for.
+- Recall depends on the extraction and the embedder. The engine's part is doing the whole pipeline in milliseconds.
 
