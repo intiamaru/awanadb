@@ -71,6 +71,7 @@ struct AggSink<'p> {
     total: u64,
     /// Groups keyed by a single node skip building a generic key.
     by_node: AHashMap<u64, usize>,
+    by_owner: AHashMap<u64, usize>,
     index: AHashMap<Key, usize>,
     groups: Vec<(Vec<Agg>, Row, Vec<Value>)>,
 }
@@ -83,7 +84,7 @@ impl<'p> AggSink<'p> {
         }
         let key_items: Vec<usize> = (0..p.items.len()).filter(|i| !has_agg(&p.items[*i].0)).collect();
         let pure_count = key_items.is_empty() && p.items.len() == 1 && matches!(p.items[0].0, Expr::Agg(_, AggKind::CountStar, ..)) && p.order.is_empty();
-        AggSink { p, specs, key_items, pure_count, count_mode, total: 0, by_node: AHashMap::new(), index: AHashMap::new(), groups: Vec::new() }
+        AggSink { p, specs, key_items, pure_count, count_mode, total: 0, by_node: AHashMap::new(), by_owner: AHashMap::new(), index: AHashMap::new(), groups: Vec::new() }
     }
     fn fresh(&self) -> Vec<Agg> {
         self.specs.iter().map(|s| Agg::new(s.as_ref().map(|x| (x.0, x.1)))).collect()
@@ -111,10 +112,32 @@ impl<'p> AggSink<'p> {
         }
         let gi = if self.key_items.len() == 1 {
             // Look up before allocating a key: most rows land in an existing group.
-            let v = run.env.eval(g, &self.p.items[self.key_items[0]].0, r)?;
-            match &v {
-                Value::Node(n) if self.by_node.contains_key(&n.0) => self.by_node[&n.0],
-                _ => self.group(vec![v], r),
+            let e = &self.p.items[self.key_items[0]].0;
+            // `node.property` as the key: remember the group of each node, so the property is
+            // read once per node instead of once per row.
+            let owner = match e {
+                Expr::Prop(b, ..) => match b.as_ref() {
+                    Expr::Var(i) => match r.get(*i) {
+                        Some(Value::Node(n)) => Some(n.0),
+                        _ => None,
+                    },
+                    _ => None,
+                },
+                _ => None,
+            };
+            match owner.and_then(|n| self.by_owner.get(&n).copied()) {
+                Some(gi) => gi,
+                None => {
+                    let v = run.env.eval(g, e, r)?;
+                    let gi = match &v {
+                        Value::Node(n) if self.by_node.contains_key(&n.0) => self.by_node[&n.0],
+                        _ => self.group(vec![v], r),
+                    };
+                    if let Some(n) = owner {
+                        self.by_owner.insert(n, gi);
+                    }
+                    gi
+                }
             }
         } else {
             let mut key = Vec::with_capacity(self.key_items.len());
@@ -787,8 +810,8 @@ impl<'a> Run<'a> {
             };
             let n_threads = threads();
             match split {
-                Some((_, slots)) if slots >= 20_000 && n_threads > 1 && cl.iter().all(|c| !matches!(c, CClause::Call { .. })) => {
-                    let chunk = (slots / (n_threads as u64 * 8)).max(4096);
+                Some((_, slots)) if slots >= 1024 && n_threads > 1 && cl.iter().all(|c| !matches!(c, CClause::Call { .. })) => {
+                    let chunk = (slots / (n_threads as u64 * 8)).max(64);
                     let next = std::sync::atomic::AtomicU64::new(0);
                     let row0 = &input[0];
                     let (params, width, deadline) = (self.env.params, self.width, self.deadline);
