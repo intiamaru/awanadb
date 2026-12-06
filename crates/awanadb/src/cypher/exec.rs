@@ -46,6 +46,99 @@ struct Run<'a> {
     mult: Cell<u64>,
     deadline: Option<Instant>,
     ticks: Cell<u32>,
+    /// Row range of the first scan, when the query is split across threads.
+    range: (u64, u64),
+}
+
+/// How many threads one aggregation query may use (0 = decide from the machine).
+pub static PARALLELISM: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn threads() -> usize {
+    match PARALLELISM.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).min(8),
+        n => n,
+    }
+}
+
+/// Collects grouped aggregates; one per thread, merged at the end.
+struct AggSink<'p> {
+    p: &'p Projection,
+    specs: Vec<Option<(AggKind, bool, &'p Expr)>>,
+    key_items: Vec<usize>,
+    pure_count: bool,
+    total: u64,
+    /// Groups keyed by a single node skip building a generic key.
+    by_node: AHashMap<u64, usize>,
+    index: AHashMap<Key, usize>,
+    groups: Vec<(Vec<Agg>, Row, Vec<Value>)>,
+}
+
+impl<'p> AggSink<'p> {
+    fn new(p: &'p Projection) -> AggSink<'p> {
+        let mut specs: Vec<Option<(AggKind, bool, &Expr)>> = vec![None; p.n_aggs];
+        for e in p.items.iter().map(|(e, _)| e).chain(p.order.iter().map(|(e, _)| e)) {
+            collect_aggs(e, &mut specs);
+        }
+        let key_items: Vec<usize> = (0..p.items.len()).filter(|i| !has_agg(&p.items[*i].0)).collect();
+        let pure_count = key_items.is_empty() && p.items.len() == 1 && matches!(p.items[0].0, Expr::Agg(_, AggKind::CountStar, ..)) && p.order.is_empty();
+        AggSink { p, specs, key_items, pure_count, total: 0, by_node: AHashMap::new(), index: AHashMap::new(), groups: Vec::new() }
+    }
+    fn fresh(&self) -> Vec<Agg> {
+        self.specs.iter().map(|s| Agg::new(s.as_ref().map(|x| (x.0, x.1)))).collect()
+    }
+    fn group(&mut self, key: Vec<Value>, first: &Row) -> usize {
+        if let [Value::Node(n)] = key.as_slice() {
+            if let Some(i) = self.by_node.get(&n.0) {
+                return *i;
+            }
+            self.by_node.insert(n.0, self.groups.len());
+        } else {
+            if let Some(i) = self.index.get(&Key(key.clone())) {
+                return *i;
+            }
+            self.index.insert(Key(key.clone()), self.groups.len());
+        }
+        let aggs = self.fresh();
+        self.groups.push((aggs, first.clone(), key));
+        self.groups.len() - 1
+    }
+    fn accept(&mut self, run: &Run, g: &Graph, r: &Row) -> Result<bool> {
+        if self.pure_count {
+            let m = run.mult.get();
+            self.total += if m == u64::MAX { 1 } else { m };
+            return Ok(true);
+        }
+        let gi = if self.key_items.len() == 1 {
+            // Look up before allocating a key: most rows land in an existing group.
+            let v = run.env.eval(g, &self.p.items[self.key_items[0]].0, r)?;
+            match &v {
+                Value::Node(n) if self.by_node.contains_key(&n.0) => self.by_node[&n.0],
+                _ => self.group(vec![v], r),
+            }
+        } else {
+            let mut key = Vec::with_capacity(self.key_items.len());
+            for i in &self.key_items {
+                key.push(run.env.eval(g, &self.p.items[*i].0, r)?);
+            }
+            self.group(key, r)
+        };
+        for ai in 0..self.specs.len() {
+            if let Some((kind, _, arg)) = self.specs[ai] {
+                let v = if kind == AggKind::CountStar { Value::Null } else { run.env.eval(g, arg, r)? };
+                self.groups[gi].0[ai].add(v);
+            }
+        }
+        Ok(true)
+    }
+    fn merge(&mut self, other: AggSink<'p>) {
+        self.total += other.total;
+        for (aggs, first, key) in other.groups {
+            let gi = self.group(key, &first);
+            for (mine, theirs) in self.groups[gi].0.iter_mut().zip(aggs) {
+                mine.merge(theirs);
+            }
+        }
+    }
 }
 
 fn disc(p: &EdgeProps) -> u64 {
@@ -197,7 +290,13 @@ impl<'a> Run<'a> {
                         &named
                     }
                 };
-                if *count_tail && self.mult.get() == u64::MAX {
+                // The degree shortcut needs every neighbour to satisfy the label, which is known
+                // when the adjacency holds a single label.
+                let label_free = match to.label {
+                    LabelReq::Is(l) => rel.types.is_some() && types.iter().all(|t| g.nbr_single_label(t.unwrap(), rel.dir, src.label()).map(|x| x == l).unwrap_or(g.degree(src, rel.dir, *t) == 0)),
+                    _ => true,
+                };
+                if *count_tail && label_free && self.mult.get() == u64::MAX {
                     let mut n = 0u64;
                     for ty in types {
                         n += g.degree(src, rel.dir, *ty);
@@ -541,6 +640,42 @@ impl<'a> Run<'a> {
         }
     }
 
+    /// `stream`, with the first clause's scan limited to `self.range`.
+    fn stream_split(&self, g: &Graph, cl: &[CClause], row: &mut Row, used: &mut Vec<Used>, sink: &mut dyn FnMut(&mut Row) -> Result<bool>) -> Result<bool> {
+        let CClause::Match { plan, .. } = &cl[0] else { return self.stream(g, cl, 0, row, used, sink) };
+        let base = used.len();
+        self.steps_split(g, plan, row, used, base, &mut |row, used| self.stream(g, cl, 1, row, used, sink))
+    }
+
+    fn steps_split(&self, g: &Graph, plan: &MatchPlan, row: &mut Row, used: &mut Vec<Used>, base: usize, k: &mut K) -> Result<bool> {
+        let Step::Start { node, seek: Seek::Label(l) } = &plan.steps[0] else { return self.steps(g, plan, 0, row, used, base, k) };
+        let slot = node.slot;
+        let mut err = None;
+        let cont = g.scan_range(*l, self.range.0, self.range.1, &mut |id| {
+            let r = (|| -> Result<bool> {
+                self.tick()?;
+                if !self.node_ok(g, node, id, row)? {
+                    return Ok(true);
+                }
+                let old = std::mem::replace(&mut row[slot], Value::Node(id));
+                let c = if self.pass(g, &plan.filters[0], row)? { self.steps(g, plan, 1, row, used, base, k)? } else { true };
+                row[slot] = old;
+                Ok(c)
+            })();
+            match r {
+                Ok(c) => c,
+                Err(e) => {
+                    err = Some(e);
+                    false
+                }
+            }
+        });
+        match err {
+            Some(e) => Err(e),
+            None => Ok(cont),
+        }
+    }
+
     /// Runs the streaming clauses over every input row and applies the projection.
     fn part(&self, g: &Graph, cl: &[CClause], proj: Option<&Projection>, input: Vec<Row>) -> Result<Vec<Row>> {
         let mut used: Vec<Used> = Vec::new();
@@ -599,46 +734,63 @@ impl<'a> Run<'a> {
                 }
             }
         } else {
-            let mut specs: Vec<Option<(AggKind, bool, &Expr)>> = vec![None; p.n_aggs];
-            for e in p.items.iter().map(|(e, _)| e).chain(p.order.iter().map(|(e, _)| e)) {
-                collect_aggs(e, &mut specs);
-            }
-            let key_items: Vec<usize> = (0..p.items.len()).filter(|i| !has_agg(&p.items[*i].0)).collect();
-            let pure_count = key_items.is_empty() && p.items.len() == 1 && matches!(p.items[0].0, Expr::Agg(_, AggKind::CountStar, ..)) && p.order.is_empty();
-            let mut index: AHashMap<Key, usize> = AHashMap::new();
-            let mut groups: Vec<(Vec<Agg>, Row)> = Vec::new();
-            let mut total = 0u64;
-            if pure_count {
-                self.mult.set(u64::MAX); // lets the last step report a count instead of rows
-            }
-            for mut row in input {
-                self.stream(g, cl, 0, &mut row, &mut used, &mut |r| {
+            let mut sink = AggSink::new(p);
+            let pure_count = sink.pure_count;
+            let key_items = sink.key_items.clone();
+            let specs = sink.specs.clone();
+            // A big label scan feeding an aggregate is split across threads: each thread scans
+            // its own row ranges into its own groups, and the groups are merged at the end.
+            let split = match cl.first() {
+                Some(CClause::Match { plan, optional: false, .. }) if input.len() == 1 && plan.pre.is_empty() && !plan.count_start => match plan.steps.first() {
+                    Some(Step::Start { seek: Seek::Label(l), .. }) => Some((*l, g.slots(*l))),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let n_threads = threads();
+            match split {
+                Some((_, slots)) if slots >= 20_000 && n_threads > 1 && cl.iter().all(|c| !matches!(c, CClause::Call { .. })) => {
+                    let chunk = (slots / (n_threads as u64 * 8)).max(4096);
+                    let next = std::sync::atomic::AtomicU64::new(0);
+                    let row0 = &input[0];
+                    let (params, width, deadline) = (self.env.params, self.width, self.deadline);
+                    let results: Vec<Result<AggSink>> = std::thread::scope(|sc| {
+                        let handles: Vec<_> = (0..n_threads)
+                            .map(|_| {
+                                sc.spawn(|| -> Result<AggSink> {
+                                    let mut run = Run { env: Env { params, aggs: None }, width, mult: Cell::new(if pure_count { u64::MAX } else { 1 }), deadline, ticks: Cell::new(0), range: (0, 0) };
+                                    let mut sink = AggSink::new(p);
+                                    let mut used: Vec<Used> = Vec::new();
+                                    loop {
+                                        let lo = next.fetch_add(chunk, std::sync::atomic::Ordering::Relaxed);
+                                        if lo >= slots {
+                                            break;
+                                        }
+                                        run.range = (lo, lo + chunk);
+                                        let mut row = row0.clone();
+                                        run.stream_split(g, cl, &mut row, &mut used, &mut |r| sink.accept(&run, g, r))?;
+                                    }
+                                    Ok(sink)
+                                })
+                            })
+                            .collect();
+                        handles.into_iter().map(|h| h.join().unwrap_or_else(|_| Err(Error::Query("a query thread panicked".into())))).collect()
+                    });
+                    for r in results {
+                        sink.merge(r?);
+                    }
+                }
+                _ => {
                     if pure_count {
-                        let m = self.mult.get();
-                        total += if m == u64::MAX { 1 } else { m };
-                        return Ok(true);
+                        self.mult.set(u64::MAX); // lets the last step report a count instead of rows
                     }
-                    let mut key = Vec::with_capacity(key_items.len());
-                    for i in &key_items {
-                        key.push(self.env.eval(g, &p.items[*i].0, r)?);
+                    for mut row in input {
+                        self.stream(g, cl, 0, &mut row, &mut used, &mut |r| sink.accept(self, g, r))?;
                     }
-                    let gi = match index.get(&Key(key.clone())) {
-                        Some(i) => *i,
-                        None => {
-                            groups.push((specs.iter().map(|s| Agg::new(s.as_ref().map(|x| (x.0, x.1)))).collect(), r.clone()));
-                            index.insert(Key(key), groups.len() - 1);
-                            groups.len() - 1
-                        }
-                    };
-                    for (ai, s) in specs.iter().enumerate() {
-                        if let Some((kind, _, arg)) = s {
-                            let v = if *kind == AggKind::CountStar { Value::Null } else { self.env.eval(g, arg, r)? };
-                            groups[gi].0[ai].add(v);
-                        }
-                    }
-                    Ok(true)
-                })?;
+                }
             }
+            let total = sink.total;
+            let mut groups: Vec<(Vec<Agg>, Row)> = sink.groups.into_iter().map(|(a, r, _)| (a, r)).collect();
             self.mult.set(1);
             if pure_count {
                 out.push((vec![], vec![Value::Int(total as i64)]));
@@ -794,6 +946,31 @@ impl Agg {
             AggKind::Collect => self.list.push(v),
             _ => {}
         }
+    }
+    fn merge(&mut self, o: Agg) {
+        if self.seen.is_some() {
+            // Distinct: replay the other side's values through the set.
+            if let Some(vals) = o.seen {
+                for k in vals {
+                    for v in k.0 {
+                        self.add(v);
+                    }
+                }
+            }
+            return;
+        }
+        self.n += o.n;
+        self.isum = self.isum.wrapping_add(o.isum);
+        self.fsum += o.fsum;
+        self.float |= o.float;
+        if !o.best.is_null() {
+            let c = o.best.total_cmp(&self.best);
+            let better = self.best.is_null() || (self.kind == AggKind::Min && c == std::cmp::Ordering::Less) || (self.kind == AggKind::Max && c == std::cmp::Ordering::Greater);
+            if better {
+                self.best = o.best;
+            }
+        }
+        self.list.extend(o.list);
     }
     fn finish(self) -> Value {
         match self.kind {
@@ -1110,7 +1287,7 @@ pub fn execute(mut acc: Access, query: &Query, params: &Params, timeout: Option<
     if query.is_write && matches!(acc, Access::Ro(_)) {
         return q("this query writes; run it in a write transaction");
     }
-    let run = Run { env: Env { params, aggs: None }, width: query.width, mult: Cell::new(1), deadline: timeout.map(|t| Instant::now() + t), ticks: Cell::new(0) };
+    let run = Run { env: Env { params, aggs: None }, width: query.width, mult: Cell::new(1), deadline: timeout.map(|t| Instant::now() + t), ticks: Cell::new(0), range: (0, u64::MAX) };
     let width = query.width;
     let mut rows: Vec<Row> = vec![vec![Value::Null; width]];
     let mut res = QueryResult::default();

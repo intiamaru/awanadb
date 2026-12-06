@@ -207,3 +207,14 @@ fn schema_is_enforced_per_tenant() {
     assert!(g.create_node(doc, vec![]).is_err(), "schema survives a restart");
     assert!(matches!(g.prop(dnode, emb), Value::Vector(v) if v.len() == 3));
 }
+
+#[test]
+fn value_hashes_are_stable_because_they_are_stored_on_disk() {
+    // Lookup indexes persist these hashes. A seeded hasher passed every in-process test and
+    // broke every index on the next process start, so the values are pinned here.
+    assert_eq!(Value::Int(5).hash64(), PIN_INT);
+    assert_eq!(Value::from("Ana").hash64(), PIN_STR);
+    assert_eq!(Value::Int(5).hash64(), Value::Float(5.0).hash64());
+}
+const PIN_INT: u64 = 0x71e809d599c81e2;
+const PIN_STR: u64 = 0x3fc643096cbf2504;

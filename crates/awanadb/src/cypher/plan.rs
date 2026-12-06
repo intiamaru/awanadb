@@ -280,7 +280,7 @@ pub fn mark_count_tail(plan: &mut MatchPlan) {
         }
     }
     if let Step::Expand { rel, to, to_bound, count_tail, .. } = &mut plan.steps[n - 1] {
-        if !*to_bound && matches!(to.label, LabelReq::Any) && to.props.is_empty() && rel.slot.is_none() && rel.props.is_empty() && rel.hops.is_none() && rel.dir != Dir::Both {
+        if !*to_bound && !matches!(to.label, LabelReq::Missing) && to.props.is_empty() && rel.slot.is_none() && rel.props.is_empty() && rel.hops.is_none() && rel.dir != Dir::Both {
             *count_tail = true;
         }
     }

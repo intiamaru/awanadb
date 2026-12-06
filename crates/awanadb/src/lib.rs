@@ -4,6 +4,7 @@ pub mod codec;
 pub mod cypher;
 pub mod db;
 pub mod error;
+pub mod import;
 pub mod index;
 pub mod json;
 pub mod procs;

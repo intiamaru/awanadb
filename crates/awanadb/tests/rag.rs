@@ -1,5 +1,5 @@
 use awanadb::index::ppr::{ppr, PprOptions};
-use awanadb::index::{text_search, vector_search};
+use awanadb::index::vector_search;
 use awanadb::{Graph, NodeId, Options, Params, Value};
 
 fn open(d: &std::path::Path) -> Graph {

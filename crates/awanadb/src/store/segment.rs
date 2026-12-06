@@ -296,6 +296,8 @@ pub struct Adj {
     /// For incoming lists of types that carry properties: position of the edge in the
     /// source label's outgoing list, which is where its properties are stored.
     pub fpos: Option<Sec>,
+    /// The label of every neighbour in these lists when they all share one, else `u16::MAX`.
+    pub single: u16,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -366,6 +368,7 @@ impl Segment {
                 offs: Sec::parse(&a["offs"]).ok_or_else(bad)?,
                 nbr: Sec::parse(&a["nbr"]).ok_or_else(bad)?,
                 fpos: Sec::parse(&a["fpos"]),
+                single: a["single"].as_u64().unwrap_or(u16::MAX as u64) as u16,
             });
         }
         let mut eprops: Vec<Vec<Option<EdgeTable>>> = (0..n_types).map(|_| vec![None; n_labels]).collect();

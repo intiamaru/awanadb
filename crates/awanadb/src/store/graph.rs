@@ -218,9 +218,14 @@ impl Graph {
 
     /// Calls `f` for every live node of a label until it returns false.
     pub fn scan(&self, label: u16, f: &mut dyn FnMut(NodeId) -> bool) -> bool {
+        self.scan_range(label, 0, u64::MAX, f)
+    }
+
+    /// Like `scan`, restricted to row offsets in `[lo, hi)`; lets a scan be split across threads.
+    pub fn scan_range(&self, label: u16, lo: u64, hi: u64, f: &mut dyn FnMut(NodeId) -> bool) -> bool {
         let base = self.seg.count(label);
         let no_del = self.delta.del_nodes.is_empty() && self.seg.tables.get(label as usize).map(|t| t.deleted.is_none()).unwrap_or(true);
-        for o in 0..base {
+        for o in lo..base.min(hi) {
             let id = NodeId::new(label, o);
             if (no_del || self.alive(id)) && !f(id) {
                 return false;
@@ -228,12 +233,30 @@ impl Graph {
         }
         if let Some(rows) = self.delta.new_nodes.get(label as usize) {
             for (i, r) in rows.iter().enumerate() {
-                if r.is_some() && !f(NodeId::new(label, base + i as u64)) {
+                let o = base + i as u64;
+                if o >= lo && o < hi && r.is_some() && !f(NodeId::new(label, o)) {
                     return false;
                 }
             }
         }
         true
+    }
+
+    /// The one label every `ty` neighbour of `label` nodes has in direction `dir`, when that is
+    /// known for certain (declared endpoints, or the checkpointed adjacency with no newer edges).
+    pub fn nbr_single_label(&self, ty: u16, dir: Dir, label: u16) -> Option<u16> {
+        if let Some(s) = self.cat.edge_schema.get(&ty) {
+            if !s.endpoints.is_empty() {
+                let mut it = s.endpoints.iter().filter(|(a, b)| if dir == Dir::Out { *a == label } else { *b == label }).map(|(a, b)| if dir == Dir::Out { *b } else { *a });
+                let first = it.next()?;
+                return if it.all(|x| x == first) { Some(first) } else { None };
+            }
+        }
+        if !self.delta.out.is_empty() || dir == Dir::Both {
+            return None;
+        }
+        let a = self.seg.adj.get(ty as usize)?[(dir == Dir::In) as usize].get(label as usize)?.as_ref()?;
+        if a.single == u16::MAX { None } else { Some(a.single) }
     }
 
     /// Calls `f(type, neighbour, edge properties)` for the edges of a node until it returns false.
@@ -420,7 +443,9 @@ impl Graph {
 
     fn log(&mut self, op: Op) -> Result<()> {
         self.apply(&op)?;
-        self.pending.push(op);
+        if !self.wal_off {
+            self.pending.push(op);
+        }
         Ok(())
     }
 
@@ -473,6 +498,19 @@ impl Graph {
         self.normalize(label, true, &mut props);
         self.cat.check(true, label, &props, true)?;
         self.check_unique(label, &props, None)?;
+        let id = NodeId::new(label, self.slots(label));
+        self.log(Op::CreateNode { id, props })?;
+        Ok(id)
+    }
+
+    /// Creates a node without the uniqueness check; for bulk loads whose keys are known to be distinct.
+    pub fn create_node_unchecked(&mut self, label: u16, mut props: Props) -> Result<NodeId> {
+        if self.opts.max_nodes > 0 && self.live_nodes >= self.opts.max_nodes {
+            return Err(Error::Quota(format!("node limit of {} reached", self.opts.max_nodes)));
+        }
+        props.retain(|(_, v)| !v.is_null());
+        self.normalize(label, true, &mut props);
+        self.cat.check(true, label, &props, true)?;
         let id = NodeId::new(label, self.slots(label));
         self.log(Op::CreateNode { id, props })?;
         Ok(id)
@@ -863,7 +901,7 @@ impl Graph {
                 }
                 let so = w.u64s(&offs)?;
                 let sn = w.u64s(&nbr)?;
-                adj.push(json!({"type": t, "dir": 0, "label": l, "offs": so.json(), "nbr": sn.json(), "fpos": J::Null}));
+                adj.push(json!({"type": t, "dir": 0, "label": l, "offs": so.json(), "nbr": sn.json(), "fpos": J::Null, "single": single_label(&nbr)}));
                 if with_props {
                     let mut keys: BTreeSet<u16> = BTreeSet::new();
                     if let Some(Some(et)) = self.seg.eprops.get(t as usize).map(|v| v.get(l as usize).and_then(|e| e.as_ref())) {
@@ -919,7 +957,7 @@ impl Graph {
                 } else {
                     None
                 };
-                adj.push(json!({"type": t, "dir": 1, "label": l, "offs": so.json(), "nbr": sn.json(), "fpos": sf.map(|s| s.json())}));
+                adj.push(json!({"type": t, "dir": 1, "label": l, "offs": so.json(), "nbr": sn.json(), "fpos": sf.map(|s| s.json()), "single": single_label(&nbr)}));
                 i = j;
             }
         }
@@ -952,6 +990,16 @@ impl Graph {
             "types": self.cat.types.iter().enumerate().map(|(i, n)| (n.clone(), json!(self.type_edges.get(i).copied().unwrap_or(0)))).collect::<serde_json::Map<_, _>>(),
             "segment_bytes": self.seg.file_len, "wal_bytes": self.wal.bytes, "delta_ops": self.delta.ops, "seq": self.seq,
         })
+    }
+}
+
+/// The label shared by every node id in the list, or `u16::MAX` when they differ.
+fn single_label(nbr: &[u64]) -> u16 {
+    let Some(first) = nbr.first().map(|n| NodeId(*n).label()) else { return u16::MAX };
+    if nbr.iter().all(|n| NodeId(*n).label() == first) {
+        first
+    } else {
+        u16::MAX
     }
 }
 

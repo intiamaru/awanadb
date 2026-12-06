@@ -170,7 +170,9 @@ impl Value {
     /// A hash consistent with `total_cmp == Equal` (ints and equal floats collide on purpose).
     pub fn hash64(&self) -> u64 {
         use std::hash::{Hash, Hasher};
-        let mut h = ahash::AHasher::default();
+        // This hash is written to disk (lookup indexes), so it must never change between
+        // processes or builds: a fixed FNV-1a with a final mix, not a seeded hasher.
+        let mut h = StableHasher(0xcbf29ce484222325);
         self.hash_into(&mut h);
         let _ = 0u8.hash(&mut h);
         h.finish()
@@ -220,6 +222,23 @@ impl Value {
             Value::Edge(_) => "EDGE",
             Value::Path(_) => "PATH",
         }
+    }
+}
+
+pub struct StableHasher(pub u64);
+impl std::hash::Hasher for StableHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        for b in bytes {
+            self.0 = (self.0 ^ *b as u64).wrapping_mul(0x100000001b3);
+        }
+    }
+    fn finish(&self) -> u64 {
+        let mut x = self.0;
+        x ^= x >> 33;
+        x = x.wrapping_mul(0xff51afd7ed558ccd);
+        x ^= x >> 33;
+        x = x.wrapping_mul(0xc4ceb9fe1a85ec53);
+        x ^ (x >> 33)
     }
 }
 

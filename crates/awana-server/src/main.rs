@@ -17,6 +17,8 @@ USAGE
   awana tenant list --data DIR
   awana tenant drop NAME --data DIR
   awana query TENANT 'CYPHER' --data DIR [--params '{\"k\": 1}']
+  awana import TENANT --data DIR --nodes Label=file.csv[,Label=file.csv] --edges TYPE:From:To=file.csv[,...]
+  awana bench TENANT queries.json --data DIR
 
 The server reads the admin key from AWANA_ADMIN_KEY. Tenant keys are printed once, when a tenant is created.";
 
@@ -101,6 +103,56 @@ fn main() {
                 Ok(r) => println!("{}", serde_json::to_string_pretty(&r.to_json()).unwrap()),
                 Err(e) => die(&e.to_string()),
             }
+        }
+        "import" => {
+            let Some(t) = a.pos.get(1) else { die(USAGE) };
+            if db.tenant_config(t).is_err() {
+                db.create_tenant(t, &json!({})).unwrap_or_else(|e| die(&e.to_string()));
+            }
+            let nodes_arg = a.flags.get("nodes").cloned().unwrap_or_default();
+            let edges_arg = a.flags.get("edges").cloned().unwrap_or_default();
+            let nodes: Vec<(String, PathBuf)> = nodes_arg.split(',').filter(|s| !s.is_empty()).map(|s| s.split_once('=').map(|(l, p)| (l.to_string(), PathBuf::from(p))).unwrap_or_else(|| die("--nodes takes Label=file.csv"))).collect();
+            let edges: Vec<(Vec<String>, PathBuf)> = edges_arg.split(',').filter(|s| !s.is_empty()).map(|s| s.split_once('=').map(|(l, p)| (l.split(':').map(String::from).collect::<Vec<_>>(), PathBuf::from(p))).filter(|(l, _)| l.len() == 3).unwrap_or_else(|| die("--edges takes TYPE:From:To=file.csv"))).collect();
+            let nf: Vec<awanadb::import::NodeFile> = nodes.iter().map(|(l, p)| awanadb::import::NodeFile { label: l, path: p }).collect();
+            let ef: Vec<awanadb::import::EdgeFile> = edges.iter().map(|(l, p)| awanadb::import::EdgeFile { ty: &l[0], from: &l[1], to: &l[2], path: p }).collect();
+            let started = Instant::now();
+            let tenant = db.tenant(t).unwrap_or_else(|e| die(&e.to_string()));
+            let mut g = tenant.graph.write();
+            match awanadb::import::import(&mut g, &nf, &ef) {
+                Ok((n, e)) => println!("{}", json!({"nodes": n, "edges": e, "seconds": started.elapsed().as_secs_f64(), "segment_bytes": g.seg.file_len})),
+                Err(e) => die(&e.to_string()),
+            }
+        }
+        "bench" => {
+            let (Some(t), Some(file)) = (a.pos.get(1), a.pos.get(2)) else { die(USAGE) };
+            let spec: J = serde_json::from_slice(&std::fs::read(file).unwrap_or_else(|e| die(&e.to_string()))).unwrap_or_else(|e| die(&e.to_string()));
+            let mut out = Vec::new();
+            for q in spec.as_array().cloned().unwrap_or_default() {
+                let text = q["query"].as_str().unwrap_or("");
+                let sets: Vec<Params> = q["params"].as_array().map(|a| a.iter().map(params_from_json).collect()).unwrap_or_else(|| vec![Params::default()]);
+                let repeat = q["repeat"].as_u64().unwrap_or(1).max(1);
+                let mut times = Vec::new();
+                let mut first = J::Null;
+                let mut err = J::Null;
+                for _ in 0..repeat {
+                    for p in &sets {
+                        let s = Instant::now();
+                        match db.query(t, text, p) {
+                            Ok(r) => {
+                                times.push(s.elapsed().as_secs_f64() * 1000.0);
+                                if first.is_null() {
+                                    first = json!(r.rows.iter().take(5).collect::<Vec<_>>());
+                                }
+                            }
+                            Err(e) => err = json!(e.to_string()),
+                        }
+                    }
+                }
+                times.sort_by(|a, b| a.total_cmp(b));
+                let pick = |f: f64| times.get(((times.len() as f64 - 1.0) * f).round() as usize).copied();
+                out.push(json!({"name": q["name"], "runs": times.len(), "min_ms": pick(0.0), "median_ms": pick(0.5), "p95_ms": pick(0.95), "total_ms": times.iter().sum::<f64>(), "result": first, "error": err}));
+            }
+            println!("{}", serde_json::to_string(&out).unwrap());
         }
         "serve" => serve(db, &a),
         _ => die(USAGE),
