@@ -1,0 +1,10 @@
+target/
+*.seg
+*.wal
+/bench/data/
+/bench/out/
+__pycache__/
+node_modules/
+dist/
+.venv/
+*.egg-info/

@@ -1,0 +1,15 @@
+[package]
+name = "yupana-server"
+description = "Multi-tenant HTTP server and CLI for yupanadb."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "yupana"
+path = "src/main.rs"
+
+[dependencies]
+yupanadb = { path = "../yupanadb", version = "0.1.0" }
+serde_json = { version = "1", features = ["preserve_order"] }

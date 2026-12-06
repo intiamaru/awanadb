@@ -1,0 +1,19 @@
+[package]
+name = "yupanadb"
+description = "An embeddable, multi-tenant graph database engine built for GraphRAG: CSR + columnar storage, Cypher, vectors, full text and personalized PageRank in one file per tenant."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["graph", "database", "cypher", "graphrag", "vector"]
+categories = ["database-implementations"]
+
+[dependencies]
+memmap2 = "0.9"
+crc32fast = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
+ahash = "0.8"
+parking_lot = "0.12"
+
+[dev-dependencies]
+tempfile = "3"
