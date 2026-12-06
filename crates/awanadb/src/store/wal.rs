@@ -7,7 +7,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-const MAGIC: &[u8; 8] = b"YUPWAL01";
+const MAGIC: &[u8; 8] = b"AWNWAL01";
 pub type Props = Vec<(u16, Value)>;
 
 #[derive(Clone, Debug)]

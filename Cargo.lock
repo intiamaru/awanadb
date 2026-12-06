@@ -17,6 +17,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "awana-server"
+version = "0.1.0"
+dependencies = [
+ "awanadb",
+ "serde_json",
+]
+
+[[package]]
+name = "awanadb"
+version = "0.1.0"
+dependencies = [
+ "ahash",
+ "crc32fast",
+ "memmap2",
+ "parking_lot",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "bitflags"
 version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -393,26 +413,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
 dependencies = [
  "windows-link",
-]
-
-[[package]]
-name = "yupana-server"
-version = "0.1.0"
-dependencies = [
- "serde_json",
- "yupanadb",
-]
-
-[[package]]
-name = "yupanadb"
-version = "0.1.0"
-dependencies = [
- "ahash",
- "crc32fast",
- "memmap2",
- "parking_lot",
- "serde_json",
- "tempfile",
 ]
 
 [[package]]

@@ -14,8 +14,8 @@ use std::io::{BufWriter, Seek, Write};
 use std::path::Path;
 use std::sync::Arc;
 
-const MAGIC: &[u8; 8] = b"YUPSEG01";
-const END: &[u8; 8] = b"YUPEND01";
+const MAGIC: &[u8; 8] = b"AWNSEG01";
+const END: &[u8; 8] = b"AWNEND01";
 
 /// A byte range inside the segment file.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -331,7 +331,7 @@ impl Segment {
         let b = &map[..];
         let foot = &b[b.len() - 32..];
         if &b[..8] != MAGIC || &foot[24..32] != END {
-            return Err(Error::Corrupt("not a yupanadb segment".into()));
+            return Err(Error::Corrupt("not a awanadb segment".into()));
         }
         let off = u64::from_le_bytes(foot[0..8].try_into().unwrap()) as usize;
         let mlen = u64::from_le_bytes(foot[8..16].try_into().unwrap()) as usize;

@@ -1,5 +1,5 @@
-use yupanadb::store::wal::Props;
-use yupanadb::{Dir, Graph, IndexKind, NodeId, Options, Value};
+use awanadb::store::wal::Props;
+use awanadb::{Dir, Graph, IndexKind, NodeId, Options, Value};
 
 fn opts() -> Options {
     Options { sync: false, ..Default::default() }
@@ -55,7 +55,7 @@ fn delta_then_checkpoint_then_reopen_agree() {
             let mut got = Value::Null;
             g.edges(n, dir, Some(knows), &mut |t, o, p| {
                 let (src, dst) = if dir == Dir::Out { (n, o) } else { (o, n) };
-                got = g.edge_prop(&yupanadb::value::EdgeVal { src, dst, ty: t, props: p }, since);
+                got = g.edge_prop(&awanadb::value::EdgeVal { src, dst, ty: t, props: p }, since);
                 true
             });
             assert_eq!(got.as_i64(), Some(2019));

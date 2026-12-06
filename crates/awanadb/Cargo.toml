@@ -1,5 +1,5 @@
 [package]
-name = "yupanadb"
+name = "awanadb"
 description = "An embeddable, multi-tenant graph database engine built for GraphRAG: CSR + columnar storage, Cypher, vectors, full text and personalized PageRank in one file per tenant."
 version.workspace = true
 edition.workspace = true
