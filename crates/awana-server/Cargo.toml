@@ -13,3 +13,5 @@ path = "src/main.rs"
 [dependencies]
 awanadb = { path = "../awanadb", version = "0.1.0" }
 serde_json = { version = "1", features = ["preserve_order"] }
+tiny_http = "0.12"
+sha2 = "0.10"

@@ -2,6 +2,7 @@
 pub mod catalog;
 pub mod codec;
 pub mod cypher;
+pub mod db;
 pub mod error;
 pub mod index;
 pub mod json;
@@ -16,3 +17,4 @@ pub use value::{NodeId, Value};
 pub use cypher::exec::{QueryResult, WriteStats};
 pub use cypher::expr::Params;
 pub use cypher::parse::parse;
+pub use db::{Database, DbOptions};
