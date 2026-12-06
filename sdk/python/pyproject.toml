@@ -1,0 +1,19 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "awanadb"
+version = "0.1.0"
+description = "Python client for awanadb, the multi-tenant graph database built for GraphRAG."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.9"
+dependencies = []
+keywords = ["graph", "database", "cypher", "graphrag", "vector"]
+
+[project.urls]
+Repository = "https://github.com/intiamaru/awanadb"
+
+[tool.hatch.build.targets.wheel]
+packages = ["awanadb"]

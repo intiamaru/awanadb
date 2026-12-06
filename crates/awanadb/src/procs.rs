@@ -29,8 +29,11 @@ fn seeds_of(v: &Value) -> Result<Vec<(NodeId, f64)>> {
     for s in l {
         match s {
             Value::Node(n) => out.push((*n, 1.0)),
+            // Node ids (from `id(n)`) are accepted too, so a client can send seeds back.
+            Value::Int(i) => out.push((NodeId(*i as u64), 1.0)),
             Value::List(p) if p.len() == 2 => match (&p[0], p[1].as_f64()) {
                 (Value::Node(n), Some(w)) => out.push((*n, w)),
+                (Value::Int(i), Some(w)) => out.push((NodeId(*i as u64), w)),
                 _ => return q("a seed pair is [node, weight]"),
             },
             Value::Map(_) => match (opt(s, "node"), opt(s, "score").or(opt(s, "weight")).and_then(|x| x.as_f64())) {
@@ -83,6 +86,69 @@ fn ranked(scores: ahash::AHashMap<NodeId, f64>, label: Option<u16>, limit: usize
     v.into_iter().map(|(n, s)| vec![Value::Node(n), Value::Float(s)]).collect()
 }
 
+/// Scores scaled to 0..1 within the list (all 1 when they are equal).
+fn minmax(hits: &[(NodeId, f32)]) -> Vec<f64> {
+    let lo = hits.iter().map(|h| h.1).fold(f32::INFINITY, f32::min) as f64;
+    let hi = hits.iter().map(|h| h.1).fold(f32::NEG_INFINITY, f32::max) as f64;
+    hits.iter().map(|h| if hi > lo { (h.1 as f64 - lo) / (hi - lo) } else { 1.0 }).collect()
+}
+
+/// Seeds reached through linking nodes, the way HippoRAG links a question to entities through
+/// facts: `{label, property, value, k, via, keep, rarity}`. The `k` nodes of `label` nearest to
+/// the vector pass their scaled score to their neighbours over `via` edges. A neighbour's weight
+/// is the mean of what it received, divided by its number of `rarity` edges (a node attached to
+/// many passages says little about any of them). The best `keep` neighbours become seeds.
+fn link_seeds(g: &Graph, lk: &Value, default_vector: Option<&Value>) -> Result<Vec<(NodeId, f64)>> {
+    let Some(lname) = opt(lk, "label").and_then(|x| x.as_str()) else { return q("link needs {label, property, via}") };
+    let Some(pname) = opt(lk, "property").and_then(|x| x.as_str()) else { return q("link needs {label, property, via}") };
+    let Some(qv) = opt(lk, "value").or(default_vector).and_then(to_vector) else { return q("link needs a vector: its own `value` or the one in `vector`") };
+    let (Some(l), Some(p)) = (g.cat.label(lname), g.cat.prop(pname)) else { return Ok(vec![]) };
+    let via: Option<Vec<u16>> = match opt(lk, "via") {
+        Some(Value::Str(t)) => Some(g.cat.etype(t).into_iter().collect()),
+        Some(Value::List(ts)) => Some(ts.iter().filter_map(|t| t.as_str().and_then(|t| g.cat.etype(t))).collect()),
+        _ => None,
+    };
+    let rarity = opt(lk, "rarity").and_then(|x| x.as_str()).and_then(|t| g.cat.etype(t));
+    let k = opt(lk, "k").and_then(|x| x.as_i64()).unwrap_or(5).max(1) as usize;
+    let keep = opt(lk, "keep").and_then(|x| x.as_i64()).unwrap_or(5).max(1) as usize;
+    let hits = vector_search(g, l, p, &qv, k, (k * 4).max(64));
+    let norm = minmax(&hits);
+    let mut got: ahash::AHashMap<NodeId, (f64, u32)> = ahash::AHashMap::new();
+    for ((n, _), s) in hits.iter().zip(norm) {
+        let mut seen: Vec<NodeId> = Vec::new();
+        for dir in [Dir::Out, Dir::In] {
+            let mut visit = |ty: Option<u16>| {
+                g.edges(*n, dir, ty, &mut |_, other, _| {
+                    if !seen.contains(&other) {
+                        seen.push(other);
+                    }
+                    true
+                });
+            };
+            match &via {
+                None => visit(None),
+                Some(ts) => ts.iter().for_each(|t| visit(Some(*t))),
+            }
+        }
+        for e in seen {
+            let x = got.entry(e).or_insert((0.0, 0));
+            x.0 += s;
+            x.1 += 1;
+        }
+    }
+    let mut out: Vec<(NodeId, f64)> = got
+        .into_iter()
+        .map(|(e, (sum, n))| {
+            let spread = rarity.map(|t| g.degree(e, Dir::Out, Some(t)) + g.degree(e, Dir::In, Some(t))).unwrap_or(1).max(1);
+            (e, sum / n as f64 / spread as f64)
+        })
+        .filter(|x| x.1 > 0.0)
+        .collect();
+    out.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    out.truncate(keep);
+    Ok(out)
+}
+
 pub fn call(g: &Graph, name: &str, args: Vec<Value>) -> Result<ProcOut> {
     let arg = |i: usize| -> &Value { args.get(i).unwrap_or(&Value::Null) };
     Ok(match name {
@@ -126,27 +192,34 @@ pub fn call(g: &Graph, name: &str, args: Vec<Value>) -> Result<ProcOut> {
             let Some(lname) = opt(o, "label").and_then(|x| x.as_str()) else { return q("graph.retrieve needs {label: ...}") };
             let Some(l) = g.cat.label(lname) else { return Ok((vec!["node", "score"], vec![])) };
             let mut fused: ahash::AHashMap<NodeId, f64> = ahash::AHashMap::new();
-            let mut add = |hits: Vec<(NodeId, f32)>, weight: f64| {
+            // Hits become seeds by rank (reciprocal-rank fusion) or, with `scores: true`, by their
+            // score scaled to 0..1 within the hit list.
+            let mut add = |hits: Vec<(NodeId, f32)>, weight: f64, by_score: bool| {
+                let norm = minmax(&hits);
                 for (rank, (n, _)) in hits.into_iter().enumerate() {
-                    *fused.entry(n).or_insert(0.0) += weight / (60.0 + rank as f64 + 1.0);
+                    *fused.entry(n).or_insert(0.0) += if by_score { weight * norm[rank] } else { weight / (60.0 + rank as f64 + 1.0) };
                 }
             };
+            let by_score = |v: &Value| opt(v, "scores").map(|x| matches!(x, Value::Bool(true))).unwrap_or(false);
             if let Some(v) = opt(o, "vector") {
                 let prop = opt(v, "property").and_then(|x| x.as_str()).and_then(|p| g.cat.prop(p));
                 let qv = opt(v, "value").and_then(to_vector);
                 let k = opt(v, "k").and_then(|x| x.as_i64()).unwrap_or(20).max(1) as usize;
                 if let (Some(p), Some(qv)) = (prop, qv) {
-                    add(vector_search(g, l, p, &qv, k, (k * 4).max(64)), opt(v, "weight").and_then(|x| x.as_f64()).unwrap_or(1.0));
+                    add(vector_search(g, l, p, &qv, k, (k * 4).max(64)), opt(v, "weight").and_then(|x| x.as_f64()).unwrap_or(1.0), by_score(v));
                 }
             }
             if let Some(t) = opt(o, "text") {
                 let prop = opt(t, "property").and_then(|x| x.as_str()).and_then(|p| g.cat.prop(p));
                 let k = opt(t, "k").and_then(|x| x.as_i64()).unwrap_or(20).max(1) as usize;
                 if let (Some(p), Some(query)) = (prop, opt(t, "query").and_then(|x| x.as_str())) {
-                    add(text_search(g, l, p, query, k), opt(t, "weight").and_then(|x| x.as_f64()).unwrap_or(1.0));
+                    add(text_search(g, l, p, query, k), opt(t, "weight").and_then(|x| x.as_f64()).unwrap_or(1.0), by_score(t));
                 }
             }
             let mut seeds: Vec<(NodeId, f64)> = fused.into_iter().collect();
+            if let Some(lk) = opt(o, "link") {
+                seeds.extend(link_seeds(g, lk, opt(o, "vector").and_then(|v| opt(v, "value")))?);
+            }
             if let Some(s) = opt(o, "seeds") {
                 seeds.extend(seeds_of(s)?);
             }

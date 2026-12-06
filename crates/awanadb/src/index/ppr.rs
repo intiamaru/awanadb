@@ -20,7 +20,7 @@ pub struct PprOptions {
 
 impl Default for PprOptions {
     fn default() -> Self {
-        PprOptions { alpha: 0.5, eps: 1e-7, max_work: 20_000_000, dir: Dir::Both, types: None, weight: None }
+        PprOptions { alpha: 0.5, eps: 1e-6, max_work: 20_000_000, dir: Dir::Both, types: None, weight: None }
     }
 }
 
@@ -54,26 +54,45 @@ fn each_edge(g: &Graph, u: NodeId, o: &PprOptions, f: &mut dyn FnMut(NodeId, f64
 /// Returns node → rank. Ranks sum to (almost) 1 when the residual threshold is small.
 pub fn ppr(g: &Graph, seeds: &[(NodeId, f64)], o: &PprOptions) -> AHashMap<NodeId, f64> {
     let mut p: AHashMap<NodeId, f64> = AHashMap::new();
-    let mut r: AHashMap<NodeId, f64> = AHashMap::new();
+    // Residual of each node and the residual it needs before it is worth pushing (eps × degree).
+    // The degree is read once per node, from stored counts, when the node first receives rank.
+    let mut r: AHashMap<NodeId, (f64, f64)> = AHashMap::new();
     let total: f64 = seeds.iter().map(|s| s.1.max(0.0)).sum();
     if total <= 0.0 {
         return p;
     }
+    let dirs: &[Dir] = match o.dir {
+        Dir::Out => &[Dir::Out],
+        Dir::In => &[Dir::In],
+        Dir::Both => &[Dir::Out, Dir::In],
+    };
+    let threshold = |u: NodeId| -> f64 {
+        let mut d = 0u64;
+        for &dir in dirs {
+            match &o.types {
+                None => d += g.degree(u, dir, None),
+                Some(ts) => ts.iter().for_each(|t| d += g.degree(u, dir, Some(*t))),
+            }
+        }
+        o.eps * d.max(1) as f64
+    };
     let mut queue: VecDeque<NodeId> = VecDeque::new();
-    let mut queued: ahash::AHashSet<NodeId> = ahash::AHashSet::new();
     for (n, w) in seeds {
         if *w > 0.0 && g.alive(*n) {
-            *r.entry(*n).or_insert(0.0) += w / total;
-            if queued.insert(*n) {
+            let e = r.entry(*n).or_insert_with(|| (0.0, threshold(*n)));
+            if e.0 == 0.0 {
                 queue.push_back(*n);
             }
+            e.0 += w / total;
         }
     }
     let mut work = 0u64;
     let mut nbrs: Vec<(NodeId, f64)> = Vec::new();
     while let Some(u) = queue.pop_front() {
-        queued.remove(&u);
-        let ru = r.get(&u).copied().unwrap_or(0.0);
+        let ru = match r.get_mut(&u) {
+            Some(e) => std::mem::replace(&mut e.0, 0.0),
+            None => 0.0,
+        };
         if ru <= 0.0 {
             continue;
         }
@@ -85,10 +104,6 @@ pub fn ppr(g: &Graph, seeds: &[(NodeId, f64)], o: &PprOptions) -> AHashMap<NodeI
                 wsum += w;
             }
         });
-        if ru < o.eps * (nbrs.len().max(1) as f64) {
-            continue;
-        }
-        r.insert(u, 0.0);
         if nbrs.is_empty() || wsum == 0.0 {
             // A dead end keeps all of its rank.
             *p.entry(u).or_insert(0.0) += ru;
@@ -98,9 +113,11 @@ pub fn ppr(g: &Graph, seeds: &[(NodeId, f64)], o: &PprOptions) -> AHashMap<NodeI
         let push = (1.0 - o.alpha) * ru / wsum;
         work += nbrs.len() as u64;
         for (v, w) in &nbrs {
-            let e = r.entry(*v).or_insert(0.0);
-            *e += push * w;
-            if queued.insert(*v) {
+            let e = r.entry(*v).or_insert_with(|| (0.0, threshold(*v)));
+            let before = e.0;
+            e.0 += push * w;
+            // Queue a node when its residual crosses its threshold (it is in the queue at most once).
+            if before < e.1 && e.0 >= e.1 {
                 queue.push_back(*v);
             }
         }
@@ -109,7 +126,7 @@ pub fn ppr(g: &Graph, seeds: &[(NodeId, f64)], o: &PprOptions) -> AHashMap<NodeI
         }
     }
     // What is still waiting counts where it sits, so nothing is lost when the work limit hits.
-    for (n, rv) in r {
+    for (n, (rv, _)) in r {
         if rv > 0.0 {
             *p.entry(n).or_insert(0.0) += o.alpha * rv;
         }

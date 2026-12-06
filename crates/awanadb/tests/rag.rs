@@ -168,3 +168,33 @@ fn retrieve_fuses_vector_text_and_graph() {
         q(&mut g, "CHECKPOINT");
     }
 }
+
+/// `link` reaches seeds through linking nodes: the fact nearest to the question points at an
+/// entity, and the passage that mentions that entity wins although its own vector is far.
+#[test]
+fn retrieve_links_through_facts() {
+    let d = tempfile::tempdir().unwrap();
+    let mut g = open(d.path());
+    for q in [
+        "CREATE VECTOR INDEX ON :Fact(emb)",
+        "CREATE VECTOR INDEX ON :Passage(emb)",
+        "CREATE (:Passage {pid: 'near', emb: [0.9, 0.1, 0.0]}), (:Passage {pid: 'far', emb: [0.0, 0.1, 0.9]}), (:Passage {pid: 'other', emb: [0.0, 1.0, 0.0]})",
+        "CREATE (:Entity {name: 'cusco'}), (:Entity {name: 'lima'})",
+        "CREATE (:Fact {text: 'cusco was the capital', emb: [1.0, 0.0, 0.0]}), (:Fact {text: 'lima is on the coast', emb: [0.0, 1.0, 0.0]})",
+        "MATCH (f:Fact {text: 'cusco was the capital'}), (e:Entity {name: 'cusco'}) CREATE (f)-[:ABOUT]->(e)",
+        "MATCH (f:Fact {text: 'lima is on the coast'}), (e:Entity {name: 'lima'}) CREATE (f)-[:ABOUT]->(e)",
+        "MATCH (p:Passage {pid: 'far'}), (e:Entity {name: 'cusco'}) CREATE (p)-[:MENTIONS]->(e)",
+        "MATCH (p:Passage {pid: 'other'}), (e:Entity {name: 'lima'}) CREATE (p)-[:MENTIONS]->(e)",
+    ] {
+        g.query(q, &Params::default()).unwrap();
+    }
+    let ask = "CALL graph.retrieve({label: 'Passage', limit: 1, types: ['MENTIONS'],
+                 link: {label: 'Fact', property: 'emb', k: 1, via: 'ABOUT', keep: 1, rarity: 'MENTIONS'},
+                 vector: {property: 'emb', value: [1.0, 0.0, 0.0], k: 3, weight: 0.05, scores: true}})
+               YIELD node RETURN node.pid";
+    for stage in ["delta", "checkpointed"] {
+        let r = g.query(ask, &Params::default()).unwrap();
+        assert_eq!(format!("{:?}", r.rows[0][0]).contains("far"), true, "{stage}: {:?}", r.rows);
+        g.checkpoint().unwrap();
+    }
+}

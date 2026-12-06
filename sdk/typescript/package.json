@@ -1,0 +1,19 @@
+{
+  "name": "awanadb",
+  "version": "0.1.0",
+  "description": "TypeScript client for awanadb, the multi-tenant graph database built for GraphRAG.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
+  "files": ["dist", "README.md"],
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "build": "tsc -p .",
+    "test": "tsc -p . && node --test test/client.test.js"
+  },
+  "repository": { "type": "git", "url": "https://github.com/intiamaru/awanadb" },
+  "keywords": ["graph", "database", "cypher", "graphrag", "vector"],
+  "devDependencies": { "typescript": "^5.6.0", "@types/node": "^22.0.0" }
+}
