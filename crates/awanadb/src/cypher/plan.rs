@@ -126,7 +126,10 @@ fn flip(d: Dir) -> Dir {
     }
 }
 
-pub fn plan_match(g: &Graph, paths: &[PathPat], wher: Option<&Expr>, pre_bound: usize, width: usize) -> MatchPlan {
+/// `count_refs`: set when the rows of this clause are only counted. It lists the variables the
+/// rest of the query still reads; every other end-of-path node can then be counted through
+/// stored degrees instead of being visited ("leaf" expansions).
+pub fn plan_match(g: &Graph, paths: &[PathPat], wher: Option<&Expr>, pre_bound: usize, width: usize, count_refs: Option<&[usize]>) -> MatchPlan {
     let mut bound = vec![false; width.max(pre_bound) + 1];
     for b in bound.iter_mut().take(pre_bound) {
         *b = true;
@@ -148,6 +151,21 @@ pub fn plan_match(g: &Graph, paths: &[PathPat], wher: Option<&Expr>, pre_bound: 
                             eqs.push((*s, name.clone(), r.as_ref().clone()));
                         }
                     }
+                }
+            }
+        }
+    }
+    let mut leafable: Vec<usize> = Vec::new();
+    if let Some(refs) = count_refs {
+        let mut in_where = Vec::new();
+        for c in &conj {
+            vars(c, &mut in_where);
+        }
+        let uses = |slot: usize| paths.iter().map(|p| p.nodes.iter().filter(|n| n.slot == slot).count()).sum::<usize>();
+        for p in paths.iter().filter(|p| !p.rels.is_empty() && !p.shortest && p.var.is_none()) {
+            for (n, r) in [(&p.nodes[0], &p.rels[0]), (&p.nodes[p.nodes.len() - 1], &p.rels[p.rels.len() - 1])] {
+                if n.slot >= pre_bound && n.props.is_empty() && !refs.contains(&n.slot) && !in_where.contains(&n.slot) && uses(n.slot) == 1 && r.slot.is_none() && r.props.is_empty() && r.hops.is_none() && r.dir != Dir::Both {
+                    leafable.push(n.slot);
                 }
             }
         }
@@ -227,7 +245,11 @@ pub fn plan_match(g: &Graph, paths: &[PathPat], wher: Option<&Expr>, pre_bound: 
         let mut best = 0;
         let mut best_cost = f64::MAX;
         for (i, n) in p.nodes.iter().enumerate() {
-            let (_, cost) = seek_of(n, &bound);
+            let (_, mut cost) = seek_of(n, &bound);
+            // Starting from a node that could be a leaf would force walking its edges.
+            if leafable.contains(&n.slot) {
+                cost = cost * 4.0 + 1.0;
+            }
             if cost < best_cost {
                 best_cost = cost;
                 best = i;
@@ -264,24 +286,37 @@ pub fn plan_match(g: &Graph, paths: &[PathPat], wher: Option<&Expr>, pre_bound: 
             }
         }
     }
-    MatchPlan { steps, filters, pre, count_start: false }
-}
-
-/// Marks the last expansion as "count only" when nothing looks at the far node or the edge,
-/// so the executor can use the stored degree instead of walking the edges.
-pub fn mark_count_tail(plan: &mut MatchPlan) {
-    let n = plan.steps.len();
-    if n == 0 || !plan.filters[n - 1].is_empty() {
-        return;
-    }
-    if n == 1 && plan.pre.is_empty() {
-        if let Step::Start { node, seek: Seek::Label(_) | Seek::All } = &plan.steps[0] {
-            plan.count_start = node.props.is_empty();
+    let mut plan = MatchPlan { steps, filters, pre, count_start: false };
+    if let Some(refs) = count_refs {
+        // A suffix of leaf expansions: nothing after them needs their rows.
+        // (from, direction, type) of the leaves marked so far.
+        let mut marked: Vec<(usize, Dir, Option<u16>)> = Vec::new();
+        for i in (0..plan.steps.len()).rev() {
+            // Two leaves of one node in one direction must cover the same edges (then the second
+            // has one edge less) or disjoint edges. "Any type" next to another leaf is neither.
+            if let Step::Expand { from, rel, .. } = &plan.steps[i] {
+                let ty = rel.types.as_ref().and_then(|t| t.first().copied());
+                if marked.iter().any(|(f, d, t)| f == from && *d == rel.dir && (t.is_none() || ty.is_none())) {
+                    break;
+                }
+            }
+            let ok = match &plan.steps[i] {
+                Step::Expand { rel, to, to_bound, .. } => !*to_bound && leafable.contains(&to.slot) && !matches!(to.label, LabelReq::Missing) && to.props.is_empty() && rel.slot.is_none() && rel.props.is_empty() && rel.hops.is_none() && rel.dir != Dir::Both && rel.types.as_ref().map(|t| t.len() == 1).unwrap_or(true) && plan.filters[i].is_empty(),
+                _ => false,
+            };
+            if !ok {
+                break;
+            }
+            if let Step::Expand { count_tail, from, rel, .. } = &mut plan.steps[i] {
+                *count_tail = true;
+                marked.push((*from, rel.dir, rel.types.as_ref().and_then(|t| t.first().copied())));
+            }
+        }
+        if plan.steps.len() == 1 && plan.pre.is_empty() && plan.filters[0].is_empty() {
+            if let Step::Start { node, seek: Seek::Label(_) | Seek::All } = &plan.steps[0] {
+                plan.count_start = node.props.is_empty() && node.slot >= pre_bound && !refs.contains(&node.slot);
+            }
         }
     }
-    if let Step::Expand { rel, to, to_bound, count_tail, .. } = &mut plan.steps[n - 1] {
-        if !*to_bound && !matches!(to.label, LabelReq::Missing) && to.props.is_empty() && rel.slot.is_none() && rel.props.is_empty() && rel.hops.is_none() && rel.dir != Dir::Both {
-            *count_tail = true;
-        }
-    }
+    plan
 }

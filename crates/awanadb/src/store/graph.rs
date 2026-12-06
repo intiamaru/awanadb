@@ -356,6 +356,19 @@ impl Graph {
         n
     }
 
+    /// Whether a node has an edge to itself.
+    pub fn has_self_loop(&self, id: NodeId) -> bool {
+        let mut found = false;
+        if id.offset() < self.seg.count(id.label()) {
+            for t in 0..self.seg.adj.len() {
+                if self.seg.neighbors(t as u16, 0, id.label(), id.offset()).0.binary_search(&id.0).is_ok() {
+                    found = true;
+                }
+            }
+        }
+        found || self.delta.out.get(&id).map(|es| es.iter().any(|e| e.other == id)).unwrap_or(false)
+    }
+
     pub fn edge_prop(&self, e: &EdgeVal, p: u16) -> Value {
         match &e.props {
             EdgeProps::None => Value::Null,

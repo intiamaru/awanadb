@@ -171,3 +171,74 @@ fn syntax_errors_are_explained() {
         assert!(g.query(bad, &Params::default()).is_err(), "{bad} should fail");
     }
 }
+
+/// Counting through stored degrees must give exactly what walking every path gives.
+/// `sum(1)` is not a count, so it forces the walk and serves as the reference.
+#[test]
+fn factorized_counts_equal_walked_counts() {
+    let d = tempfile::tempdir().unwrap();
+    let mut g = open(d.path());
+    let mut s = 99u64;
+    let mut rnd = |n: u64| {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        s % n
+    };
+    run(&mut g, "UNWIND range(0, 39) AS i CREATE (:A {v: i})");
+    run(&mut g, "UNWIND range(40, 59) AS i CREATE (:B {v: i})");
+    let mut seen = std::collections::HashSet::new();
+    let mut add = |g: &mut Graph, n: usize, seen: &mut std::collections::HashSet<(u64, u64, &str)>, rnd: &mut dyn FnMut(u64) -> u64| {
+        for _ in 0..n {
+            let (a, b, t) = (rnd(60), rnd(60), if rnd(3) == 0 { "U" } else { "T" });
+            // Self-loops are included on purpose; parallel edges are not (see docs/limits).
+            if seen.insert((a, b, t)) {
+                run(g, &format!("MATCH (a {{v: {a}}}), (b {{v: {b}}}) CREATE (a)-[:{t}]->(b)"));
+            }
+        }
+    };
+    add(&mut g, 260, &mut seen, &mut rnd);
+    let patterns = [
+        "(a:A)-[:T]->(b:A)-[:T]->(c:A)",
+        "(a)-[:T]->(b)-[:T]->(c)",
+        "(a)-[:T]->(b)<-[:T]-(c)",
+        "(a)<-[:T]-(b)-[:T]->(c)",
+        "(a)-[:T]->(b)-[:U]->(c)",
+        "(a)<-[:U]-(b)-[:T]->(c)",
+        "(a:A)-[:T]->(b)-[:T]->(c)-[:T]->(d)",
+        "(a)-[]->(b)-[]->(c)",
+        "(a)<-[]-(b)-[:T]->(c)",
+        "(a:A)-[:T]->(b:B)",
+        "(a:B)<-[:T]-(b)",
+        "(a)-[:T]->(b), (b)-[:U]->(c)",
+        "(a)-[:T]->(b)-[:T]->(c) WHERE b.v > 20",
+        "(a)-[:T]->(b)-[:T]->(c) WHERE c.v > 20 AND a.v < 50",
+        "(a:A)-[:T]->(b)-[:T]->(a)",
+    ];
+    let check = |g: &mut Graph, stage: &str| {
+        for p in patterns {
+            let fast = run(g, &format!("MATCH {p} RETURN count(*)"));
+            let slow = run(g, &format!("MATCH {p} RETURN sum(1)"));
+            assert_eq!(fast, slow, "{stage}: MATCH {p}");
+            assert_ne!(fast, "", "{stage}: {p}");
+        }
+        for (key, counted) in [("b", "a"), ("a", "b"), ("b", "c")] {
+            let p = "(a)-[:T]->(b)-[:T]->(c)";
+            let fast = run(g, &format!("MATCH {p} RETURN {key}.v AS k, count({counted}) AS n ORDER BY k"));
+            let slow = run(g, &format!("MATCH {p} RETURN {key}.v AS k, sum(1) AS n ORDER BY k"));
+            assert_eq!(fast, slow, "{stage}: group by {key} count {counted}");
+        }
+        let fast = run(g, "MATCH (f)-[:T]->(p:A) WITH p, count(f) AS n ORDER BY n DESC, p.v LIMIT 3 RETURN p.v, n");
+        let slow = run(g, "MATCH (f)-[:T]->(p:A) WITH p, sum(1) AS n ORDER BY n DESC, p.v LIMIT 3 RETURN p.v, n");
+        assert_eq!(fast, slow, "{stage}: top followed");
+    };
+    check(&mut g, "delta");
+    g.checkpoint().unwrap();
+    check(&mut g, "checkpointed");
+    add(&mut g, 60, &mut seen, &mut rnd);
+    run(&mut g, "MATCH (a {v: 3})-[r:T]->(b) DELETE r");
+    run(&mut g, "MATCH (a {v: 41}) DETACH DELETE a");
+    check(&mut g, "base + delta");
+    g.checkpoint().unwrap();
+    check(&mut g, "re-checkpointed");
+}

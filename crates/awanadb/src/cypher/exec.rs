@@ -66,6 +66,8 @@ struct AggSink<'p> {
     specs: Vec<Option<(AggKind, bool, &'p Expr)>>,
     key_items: Vec<usize>,
     pure_count: bool,
+    /// All aggregates are counts of always-present variables, so rows may arrive pre-multiplied.
+    count_mode: bool,
     total: u64,
     /// Groups keyed by a single node skip building a generic key.
     by_node: AHashMap<u64, usize>,
@@ -74,14 +76,14 @@ struct AggSink<'p> {
 }
 
 impl<'p> AggSink<'p> {
-    fn new(p: &'p Projection) -> AggSink<'p> {
+    fn new(p: &'p Projection, count_mode: bool) -> AggSink<'p> {
         let mut specs: Vec<Option<(AggKind, bool, &Expr)>> = vec![None; p.n_aggs];
         for e in p.items.iter().map(|(e, _)| e).chain(p.order.iter().map(|(e, _)| e)) {
             collect_aggs(e, &mut specs);
         }
         let key_items: Vec<usize> = (0..p.items.len()).filter(|i| !has_agg(&p.items[*i].0)).collect();
         let pure_count = key_items.is_empty() && p.items.len() == 1 && matches!(p.items[0].0, Expr::Agg(_, AggKind::CountStar, ..)) && p.order.is_empty();
-        AggSink { p, specs, key_items, pure_count, total: 0, by_node: AHashMap::new(), index: AHashMap::new(), groups: Vec::new() }
+        AggSink { p, specs, key_items, pure_count, count_mode, total: 0, by_node: AHashMap::new(), index: AHashMap::new(), groups: Vec::new() }
     }
     fn fresh(&self) -> Vec<Agg> {
         self.specs.iter().map(|s| Agg::new(s.as_ref().map(|x| (x.0, x.1)))).collect()
@@ -104,8 +106,7 @@ impl<'p> AggSink<'p> {
     }
     fn accept(&mut self, run: &Run, g: &Graph, r: &Row) -> Result<bool> {
         if self.pure_count {
-            let m = run.mult.get();
-            self.total += if m == u64::MAX { 1 } else { m };
+            self.total += run.mult.get();
             return Ok(true);
         }
         let gi = if self.key_items.len() == 1 {
@@ -124,6 +125,11 @@ impl<'p> AggSink<'p> {
         };
         for ai in 0..self.specs.len() {
             if let Some((kind, _, arg)) = self.specs[ai] {
+                if self.count_mode {
+                    // Every aggregate is a plain count; leaves report how many rows this one stands for.
+                    self.groups[gi].0[ai].n += run.mult.get();
+                    continue;
+                }
                 let v = if kind == AggKind::CountStar { Value::Null } else { run.env.eval(g, arg, r)? };
                 self.groups[gi].0[ai].add(v);
             }
@@ -140,6 +146,9 @@ impl<'p> AggSink<'p> {
         }
     }
 }
+
+/// Marks a leaf expansion in the list of used edges (`LEAF` = outgoing, `LEAF - 1` = incoming).
+const LEAF: u64 = u64::MAX - 1;
 
 fn disc(p: &EdgeProps) -> u64 {
     match p {
@@ -236,14 +245,15 @@ impl<'a> Run<'a> {
                     }
                     Seek::Label(_) | Seek::All => {
                         // Counting a whole label needs no scan.
-                        if plan.count_start && self.mult.get() == u64::MAX {
+                        if plan.count_start {
                             let n = match seek {
                                 Seek::Label(l) => g.label_live.get(*l as usize).copied().unwrap_or(0),
                                 _ => g.live_nodes,
                             };
-                            self.mult.set(n);
+                            let prev = self.mult.get();
+                            self.mult.set(prev.saturating_mul(n));
                             let c = if n > 0 { k(row, used)? } else { true };
-                            self.mult.set(u64::MAX);
+                            self.mult.set(prev);
                             return Ok(c);
                         }
                         let labels: Vec<u16> = match seek {
@@ -296,24 +306,52 @@ impl<'a> Run<'a> {
                     LabelReq::Is(l) => rel.types.is_some() && types.iter().all(|t| g.nbr_single_label(t.unwrap(), rel.dir, src.label()).map(|x| x == l).unwrap_or(g.degree(src, rel.dir, *t) == 0)),
                     _ => true,
                 };
-                if *count_tail && label_free && self.mult.get() == u64::MAX {
+                // A self-loop can be picked by two expansions of the same node; such nodes are walked.
+                if *count_tail && label_free && !g.has_self_loop(src) {
+                    // A leaf: only the number of edges matters, so read it from the stored degrees.
+                    // An earlier leaf from the same node over the same edges used one of them;
+                    // opposite directions can only collide on a self-loop, which takes the slow path.
+                    let leaf_ty = types[0].unwrap_or(u16::MAX);
+                    let marker = LEAF - (rel.dir == Dir::In) as u64;
                     let mut n = 0u64;
                     for ty in types {
                         n += g.degree(src, rel.dir, *ty);
                     }
+                    let mut exact = true;
                     for u in &used[base..] {
-                        let hit = if rel.dir == Dir::Out { u.0 == src } else { u.2 == src };
-                        if hit && types.iter().any(|t| t.map(|t| t == u.1).unwrap_or(true)) {
-                            n = n.saturating_sub(1);
+                        if u.3 == LEAF || u.3 == LEAF - 1 {
+                            if u.0 != src {
+                                continue;
+                            }
+                            let overlap = u.1 == leaf_ty || u.1 == u16::MAX || leaf_ty == u16::MAX;
+                            if u.3 == marker {
+                                if u.1 == leaf_ty {
+                                    n = n.saturating_sub(1);
+                                } else if overlap {
+                                    exact = false;
+                                }
+                            } else if overlap && g.has_self_loop(src) {
+                                exact = false;
+                            }
+                        } else {
+                            let hit = if rel.dir == Dir::Out { u.0 == src } else { u.2 == src };
+                            if hit && types.iter().any(|t| t.map(|t| t == u.1).unwrap_or(true)) {
+                                n = n.saturating_sub(1);
+                            }
                         }
                     }
-                    if n == 0 {
-                        return Ok(true);
+                    if exact {
+                        if n == 0 {
+                            return Ok(true);
+                        }
+                        let prev = self.mult.get();
+                        self.mult.set(prev.saturating_mul(n));
+                        used.push((src, leaf_ty, src, marker));
+                        let c = self.steps(g, plan, si + 1, row, used, base, k);
+                        used.pop();
+                        self.mult.set(prev);
+                        return c;
                     }
-                    self.mult.set(n);
-                    let c = k(row, used)?;
-                    self.mult.set(u64::MAX);
-                    return Ok(c);
                 }
                 let mut err = None;
                 for &dir in dirs {
@@ -677,7 +715,7 @@ impl<'a> Run<'a> {
     }
 
     /// Runs the streaming clauses over every input row and applies the projection.
-    fn part(&self, g: &Graph, cl: &[CClause], proj: Option<&Projection>, input: Vec<Row>) -> Result<Vec<Row>> {
+    fn part(&self, g: &Graph, cl: &[CClause], proj: Option<&Projection>, input: Vec<Row>, count_mode: bool) -> Result<Vec<Row>> {
         let mut used: Vec<Used> = Vec::new();
         let Some(p) = proj else {
             let mut out = Vec::new();
@@ -734,7 +772,7 @@ impl<'a> Run<'a> {
                 }
             }
         } else {
-            let mut sink = AggSink::new(p);
+            let mut sink = AggSink::new(p, count_mode);
             let pure_count = sink.pure_count;
             let key_items = sink.key_items.clone();
             let specs = sink.specs.clone();
@@ -758,8 +796,8 @@ impl<'a> Run<'a> {
                         let handles: Vec<_> = (0..n_threads)
                             .map(|_| {
                                 sc.spawn(|| -> Result<AggSink> {
-                                    let mut run = Run { env: Env { params, aggs: None }, width, mult: Cell::new(if pure_count { u64::MAX } else { 1 }), deadline, ticks: Cell::new(0), range: (0, 0) };
-                                    let mut sink = AggSink::new(p);
+                                    let mut run = Run { env: Env { params, aggs: None }, width, mult: Cell::new(1), deadline, ticks: Cell::new(0), range: (0, 0) };
+                                    let mut sink = AggSink::new(p, count_mode);
                                     let mut used: Vec<Used> = Vec::new();
                                     loop {
                                         let lo = next.fetch_add(chunk, std::sync::atomic::Ordering::Relaxed);
@@ -781,9 +819,6 @@ impl<'a> Run<'a> {
                     }
                 }
                 _ => {
-                    if pure_count {
-                        self.mult.set(u64::MAX); // lets the last step report a count instead of rows
-                    }
                     for mut row in input {
                         self.stream(g, cl, 0, &mut row, &mut used, &mut |r| sink.accept(self, g, r))?;
                     }
@@ -791,7 +826,6 @@ impl<'a> Run<'a> {
             }
             let total = sink.total;
             let mut groups: Vec<(Vec<Agg>, Row)> = sink.groups.into_iter().map(|(a, r, _)| (a, r)).collect();
-            self.mult.set(1);
             if pure_count {
                 out.push((vec![], vec![Value::Int(total as i64)]));
             } else {
@@ -1158,7 +1192,7 @@ fn write(run: &Run, g: &mut Graph, c: &Clause, mut rows: Vec<Row>, st: &mut Writ
         Clause::Merge { path, pre_bound, on_create, on_match } => {
             let mut out = Vec::new();
             for mut row in rows {
-                let plan = plan_match(g, std::slice::from_ref(path), None, *pre_bound, width);
+                let plan = plan_match(g, std::slice::from_ref(path), None, *pre_bound, width, None);
                 let mut hits: Vec<Row> = Vec::new();
                 let mut used = Vec::new();
                 run.steps(g, &plan, 0, &mut row, &mut used, 0, &mut |r, _| {
@@ -1333,24 +1367,41 @@ pub fn execute(mut acc: Access, query: &Query, params: &Params, timeout: Option<
             if let Some(p) = &mut proj {
                 resolve_proj(p, g);
             }
+            // When the projection only counts rows of the last MATCH, tell its planner which
+            // variables are still read, so the rest can be counted through degrees.
+            let mut count_refs: Option<Vec<usize>> = None;
+            if let (Some(p), Some(Clause::Match { optional: false, new_slots, .. })) = (&proj, owned.last()) {
+                if p.n_aggs > 0 {
+                    let mut specs: Vec<Option<(AggKind, bool, &Expr)>> = vec![None; p.n_aggs];
+                    let mut refs = Vec::new();
+                    for e in p.items.iter().map(|(e, _)| e).chain(p.order.iter().map(|(e, _)| e)) {
+                        collect_aggs(e, &mut specs);
+                        if !has_agg(e) {
+                            vars(e, &mut refs);
+                        }
+                    }
+                    let mixed = p.items.iter().any(|(e, _)| has_agg(e) && !matches!(e, Expr::Agg(..)));
+                    let counts = specs.iter().all(|s| match s {
+                        Some((AggKind::CountStar, _, _)) => true,
+                        Some((AggKind::Count, false, a)) => matches!(a, Expr::Var(v) if new_slots.contains(v)),
+                        _ => false,
+                    });
+                    if counts && !mixed {
+                        count_refs = Some(refs);
+                    }
+                }
+            }
+            let last = owned.len().saturating_sub(1);
             let mut compiled: Vec<CClause> = Vec::with_capacity(owned.len());
-            for c in &owned {
+            for (ci, c) in owned.iter().enumerate() {
                 compiled.push(match c {
-                    Clause::Match { optional, paths, wher, pre_bound, new_slots } => CClause::Match { plan: plan_match(g, paths, wher.as_ref(), *pre_bound, width), optional: *optional, new_slots },
+                    Clause::Match { optional, paths, wher, pre_bound, new_slots } => CClause::Match { plan: plan_match(g, paths, wher.as_ref(), *pre_bound, width, if ci == last { count_refs.as_deref() } else { None }), optional: *optional, new_slots },
                     Clause::Unwind { expr, slot } => CClause::Unwind { expr, slot: *slot },
                     Clause::Call { name, args, yields, wher } => CClause::Call { name, args, yields, wher: wher.as_ref() },
                     _ => unreachable!(),
                 });
             }
-            if let Some(p) = &proj {
-                let pure_count = p.n_aggs == 1 && p.items.len() == 1 && matches!(p.items[0].0, Expr::Agg(_, AggKind::CountStar, ..)) && p.order.is_empty();
-                if pure_count {
-                    if let Some(CClause::Match { plan, optional: false, .. }) = compiled.last_mut() {
-                        mark_count_tail(plan);
-                    }
-                }
-            }
-            rows = run.part(g, &compiled, proj.as_ref(), rows)?;
+            rows = run.part(g, &compiled, proj.as_ref(), rows, count_refs.is_some())?;
             if tail_call {
                 let Clause::Call { name, args, .. } = &cls[j - 1] else { unreachable!() };
                 let mut out = Vec::new();
