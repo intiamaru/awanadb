@@ -1,0 +1,31 @@
+{
+ "engine": "awana",
+ "tenants": 2000,
+ "graph": "200 nodes, 1000 edges per tenant",
+ "idle_mb_no_tenants": 2.0,
+ "create_seconds": 50.9,
+ "mb_after_creating_all": 17.1,
+ "disk_mb": 55.1,
+ "restart_seconds": 0.03,
+ "idle_mb_after_restart": 2.0,
+ "first_query_per_tenant": {
+  "p50_ms": 0.395,
+  "p95_ms": 0.494,
+  "p99_ms": 1.23,
+  "max_ms": 5.0
+ },
+ "mb_after_first_touch": 16.6,
+ "random_tenant": {
+  "p50_ms": 0.125,
+  "p95_ms": 0.142,
+  "p99_ms": 0.161,
+  "max_ms": 1.93
+ },
+ "hot_tenants": {
+  "p50_ms": 0.061,
+  "p95_ms": 0.067,
+  "p99_ms": 0.072,
+  "max_ms": 0.25
+ },
+ "mb_at_end": 16.6
+}

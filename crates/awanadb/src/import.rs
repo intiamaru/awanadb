@@ -60,7 +60,17 @@ pub struct EdgeFile<'a> {
 
 /// Loads the files in one bulk transaction. Returns (nodes, edges) created.
 pub fn import(g: &mut Graph, nodes: &[NodeFile], edges: &[EdgeFile]) -> Result<(u64, u64)> {
+    import_chunked(g, nodes, edges, FLUSH_EVERY)
+}
+
+/// Rows loaded between two flushes of a bulk load. The delta holds a few hundred bytes per row,
+/// so this bounds the memory of an import whatever the size of the files.
+pub const FLUSH_EVERY: u64 = 4_000_000;
+
+/// `import` with a chosen number of rows between flushes to the segment.
+pub fn import_chunked(g: &mut Graph, nodes: &[NodeFile], edges: &[EdgeFile], flush_every: u64) -> Result<(u64, u64)> {
     g.bulk(|g| {
+        let mut since_flush = 0u64;
         let mut keys: AHashMap<u16, AHashMap<String, NodeId>> = AHashMap::new();
         let (mut nn, mut ne) = (0u64, 0u64);
         for nf in nodes {
@@ -83,6 +93,11 @@ pub fn import(g: &mut Graph, nodes: &[NodeFile], edges: &[EdgeFile]) -> Result<(
                 let id = g.create_node_unchecked(label, ps)?;
                 map.insert(f[0].clone(), id);
                 nn += 1;
+                since_flush += 1;
+                if since_flush >= flush_every {
+                    g.bulk_flush()?;
+                    since_flush = 0;
+                }
             }
         }
         for ef in edges {
@@ -107,6 +122,11 @@ pub fn import(g: &mut Graph, nodes: &[NodeFile], edges: &[EdgeFile]) -> Result<(
                 let ps = f.iter().skip(2).zip(&props).map(|(v, p)| (*p, value(v))).filter(|(_, v)| !v.is_null()).collect();
                 g.add_edge(*a, ty, *b, ps)?;
                 ne += 1;
+                since_flush += 1;
+                if since_flush >= flush_every {
+                    g.bulk_flush()?;
+                    since_flush = 0;
+                }
             }
         }
         Ok((nn, ne))

@@ -86,6 +86,20 @@ fn ranked(scores: ahash::AHashMap<NodeId, f64>, label: Option<u16>, limit: usize
     v.into_iter().map(|(n, s)| vec![Value::Node(n), Value::Float(s)]).collect()
 }
 
+/// Search width of a vector search when the caller gives none. Wider finds more of the true
+/// neighbours and costs more; `bench/RESULTS.md` has the measurements behind this default.
+pub fn default_ef(k: usize) -> usize {
+    (k * 4).max(DEFAULT_EF)
+}
+pub const DEFAULT_EF: usize = 256;
+
+fn ef_of(spec: &Value, k: usize) -> usize {
+    match opt(spec, "ef").and_then(|x| x.as_i64()) {
+        Some(e) if e > 0 => e as usize,
+        _ => default_ef(k),
+    }
+}
+
 /// Scores scaled to 0..1 within the list (all 1 when they are equal).
 fn minmax(hits: &[(NodeId, f32)]) -> Vec<f64> {
     let lo = hits.iter().map(|h| h.1).fold(f32::INFINITY, f32::min) as f64;
@@ -111,7 +125,7 @@ fn link_seeds(g: &Graph, lk: &Value, default_vector: Option<&Value>) -> Result<V
     let rarity = opt(lk, "rarity").and_then(|x| x.as_str()).and_then(|t| g.cat.etype(t));
     let k = opt(lk, "k").and_then(|x| x.as_i64()).unwrap_or(5).max(1) as usize;
     let keep = opt(lk, "keep").and_then(|x| x.as_i64()).unwrap_or(5).max(1) as usize;
-    let hits = vector_search(g, l, p, &qv, k, (k * 4).max(64));
+    let hits = vector_search(g, l, p, &qv, k, ef_of(lk, k));
     let norm = minmax(&hits);
     let mut got: ahash::AHashMap<NodeId, (f64, u32)> = ahash::AHashMap::new();
     for ((n, _), s) in hits.iter().zip(norm) {
@@ -163,7 +177,7 @@ pub fn call(g: &Graph, name: &str, args: Vec<Value>) -> Result<ProcOut> {
             let k = arg(3).as_i64().unwrap_or(10).max(1) as usize;
             let ef = arg(4).as_i64().unwrap_or(0).max(0) as usize;
             let rows = match label_prop(g, name, arg(0), arg(1))? {
-                Some((l, p)) => vector_search(g, l, p, &qv, k, if ef == 0 { (k * 4).max(64) } else { ef }),
+                Some((l, p)) => vector_search(g, l, p, &qv, k, if ef == 0 { default_ef(k) } else { ef }),
                 None => vec![],
             };
             (vec!["node", "score"], rows.into_iter().map(|(n, s)| vec![Value::Node(n), Value::Float(s as f64)]).collect())
@@ -206,7 +220,7 @@ pub fn call(g: &Graph, name: &str, args: Vec<Value>) -> Result<ProcOut> {
                 let qv = opt(v, "value").and_then(to_vector);
                 let k = opt(v, "k").and_then(|x| x.as_i64()).unwrap_or(20).max(1) as usize;
                 if let (Some(p), Some(qv)) = (prop, qv) {
-                    add(vector_search(g, l, p, &qv, k, (k * 4).max(64)), opt(v, "weight").and_then(|x| x.as_f64()).unwrap_or(1.0), by_score(v));
+                    add(vector_search(g, l, p, &qv, k, ef_of(v, k)), opt(v, "weight").and_then(|x| x.as_f64()).unwrap_or(1.0), by_score(v));
                 }
             }
             if let Some(t) = opt(o, "text") {
@@ -227,6 +241,9 @@ pub fn call(g: &Graph, name: &str, args: Vec<Value>) -> Result<ProcOut> {
             let scores = if opt(o, "ppr").map(|x| matches!(x, Value::Bool(false))).unwrap_or(false) { seeds.into_iter().collect() } else { ppr(g, &seeds, &po) };
             (vec!["node", "score"], ranked(scores, Some(l), limit))
         }
+        // Test hook (debug builds only): lets the tests check that a bug in the engine is contained.
+        #[cfg(debug_assertions)]
+        "debug.panic" => panic!("debug.panic was called"),
         _ => return q(format!("unknown procedure {name}")),
     })
 }

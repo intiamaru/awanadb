@@ -92,7 +92,8 @@ fn merge(into: &mut Props, from: &Props) {
 }
 
 impl Graph {
-    pub fn open(dir: &Path, opts: Options) -> Result<Graph> {
+    pub fn open(dir: impl AsRef<Path>, opts: Options) -> Result<Graph> {
+        let dir = dir.as_ref();
         std::fs::create_dir_all(dir)?;
         let seg_path = dir.join("graph.seg");
         let seg = if seg_path.exists() { Segment::open(&seg_path)? } else { Segment::empty() };
@@ -812,6 +813,17 @@ impl Graph {
         self.seq += 1;
         self.checkpoint()?;
         r
+    }
+
+    /// Inside `bulk`: folds what was loaded so far into the segment, so the delta (which lives in
+    /// memory) stays small during a large load. Node ids stay valid.
+    pub fn bulk_flush(&mut self) -> Result<()> {
+        if !self.wal_off {
+            return Err(Error::Query("bulk_flush is only for bulk loads".into()));
+        }
+        self.pending.clear();
+        self.seq += 1;
+        self.checkpoint()
     }
 
     /// Merges the base segment and the delta into a new segment, swaps it in atomically

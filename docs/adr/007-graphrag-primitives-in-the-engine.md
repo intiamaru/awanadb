@@ -23,5 +23,8 @@ database run those as separate round trips to separate stores, or as whole-graph
 - A full retrieval (fact search, passage search, PageRank, ranking) takes single-digit milliseconds on a
   graph of 145,000 nodes, where the same pipeline in SQL takes about two seconds (`bench/RESULTS.md`).
 - The PageRank threshold (`eps`, default 1e-6) trades time for exactness; on the benchmark 1e-5 costs 0.1 points of recall and halves the time.
+- The default search width is 256, not the usual 40–64. In multi-hop retrieval the passages a question
+  needs sit in different regions of the vector space, and a narrow search settles in one region: on
+  2WikiMultihopQA, dense recall@5 is 63.6 at width 40, 66.6 at 64, 71.0 at 256 and 71.4 exhaustive.
 - Embeddings are computed by the caller; the engine stores and searches vectors, it does not run models.
 - HNSW is rebuilt incrementally only at checkpoint; a tenant that never checkpoints searches its recent rows by scan.

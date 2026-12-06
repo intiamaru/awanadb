@@ -29,6 +29,8 @@ pub struct CRel {
 pub enum Seek {
     Bound,
     Index(u16, Expr),
+    /// `id(n) = <value>`: the node is addressed directly.
+    Id(Expr),
     Label(u16),
     All,
     Never,
@@ -155,6 +157,23 @@ pub fn plan_match(g: &Graph, paths: &[PathPat], wher: Option<&Expr>, pre_bound: 
             }
         }
     }
+    // `id(var) = <expression without variables>` addresses the node directly.
+    let mut ideqs: Vec<(usize, Expr)> = Vec::new();
+    for c in &conj {
+        if let Expr::Bin(BinOp::Eq, a, b) = c {
+            for (l, r) in [(a, b), (b, a)] {
+                if let Expr::Func(name, args) = l.as_ref() {
+                    if let (true, [Expr::Var(s)]) = (name.eq_ignore_ascii_case("id"), args.as_slice()) {
+                        let mut vs = Vec::new();
+                        vars(r, &mut vs);
+                        if vs.is_empty() {
+                            ideqs.push((*s, r.as_ref().clone()));
+                        }
+                    }
+                }
+            }
+        }
+    }
     let mut leafable: Vec<usize> = Vec::new();
     if let Some(refs) = count_refs {
         let mut in_where = Vec::new();
@@ -173,6 +192,9 @@ pub fn plan_match(g: &Graph, paths: &[PathPat], wher: Option<&Expr>, pre_bound: 
     let seek_of = |n: &NodePat, bound: &[bool]| -> (Seek, f64) {
         if bound[n.slot] {
             return (Seek::Bound, 0.0);
+        }
+        if let Some((_, e)) = ideqs.iter().find(|(s, _)| *s == n.slot) {
+            return (Seek::Id(e.clone()), 0.5);
         }
         let label = match &n.label {
             Some(l) => match g.cat.label(l) {

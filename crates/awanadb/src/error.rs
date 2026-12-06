@@ -9,6 +9,8 @@ pub enum Error {
     Schema(String),
     Quota(String),
     NotFound(String),
+    /// A bug in the engine was caught while serving a request.
+    Internal(String),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -23,6 +25,7 @@ impl fmt::Display for Error {
             Error::Schema(s) => write!(f, "schema: {s}"),
             Error::Quota(s) => write!(f, "quota: {s}"),
             Error::NotFound(s) => write!(f, "not found: {s}"),
+            Error::Internal(s) => write!(f, "internal: {s}"),
         }
     }
 }
@@ -42,6 +45,7 @@ impl Error {
             Error::Schema(_) => "schema",
             Error::Quota(_) => "quota",
             Error::NotFound(_) => "not_found",
+            Error::Internal(_) => "internal",
         }
     }
 }

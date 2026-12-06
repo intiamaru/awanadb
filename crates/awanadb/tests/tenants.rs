@@ -35,3 +35,32 @@ fn tenants_are_isolated_limited_and_closed_when_idle() {
     assert_eq!(db.list_tenants().unwrap(), vec!["acme", "initech"]);
     assert!(db.query("globex", "RETURN 1", &none).is_err());
 }
+
+/// A bug in the engine (a panic) while serving one tenant must not take the process down or
+/// leave that tenant half-written: the caller gets an error, the tenant comes back at its last
+/// committed state, and the other tenants never notice.
+#[test]
+fn a_panic_is_contained_to_one_request() {
+    let d = tempfile::tempdir().unwrap();
+    let db = Database::open(d.path(), DbOptions { sync: false, ..Default::default() }).unwrap();
+    for t in ["a", "b"] {
+        db.create_tenant(t, &serde_json::json!({})).unwrap();
+        db.query(t, "CREATE (:Kept {v: 1})", &Params::default()).unwrap();
+    }
+    // (The two panics below print their message to the test output; that is expected.)
+    // A read that panics.
+    let e = db.query("a", "CALL debug.panic()", &Params::default()).unwrap_err();
+    assert_eq!(e.kind(), "internal", "{e}");
+    // A transaction that panics after its first statement was applied.
+    let e = db.batch("a", &[("CREATE (:Lost {v: 2})".to_string(), Params::default()), ("CALL debug.panic()".to_string(), Params::default())]).unwrap_err();
+    assert_eq!(e.kind(), "internal", "{e}");
+    let count = |t: &str, l: &str| db.query(t, &format!("MATCH (n:{l}) RETURN count(*)"), &Params::default()).unwrap().rows[0][0].as_i64().unwrap();
+    assert_eq!(count("a", "Kept"), 1);
+    assert_eq!(count("a", "Lost"), 0, "the half-done transaction must be gone");
+    assert_eq!(count("b", "Kept"), 1);
+    // The tenant is usable again, and what it writes now is durable.
+    db.query("a", "CREATE (:Kept {v: 3})", &Params::default()).unwrap();
+    drop(db);
+    let db = Database::open(d.path(), DbOptions { sync: false, ..Default::default() }).unwrap();
+    assert_eq!(db.query("a", "MATCH (n:Kept) RETURN count(*)", &Params::default()).unwrap().rows[0][0].as_i64().unwrap(), 2);
+}

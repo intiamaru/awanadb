@@ -169,7 +169,7 @@ fn fail(e: &Error) -> (u16, J) {
     let status = match e {
         Error::NotFound(_) => 404,
         Error::Quota(_) => 403,
-        Error::Io(_) | Error::Corrupt(_) => 500,
+        Error::Io(_) | Error::Corrupt(_) | Error::Internal(_) => 500,
         _ => 400,
     };
     (status, json!({"error": {"kind": e.kind(), "message": e.to_string()}}))
@@ -196,7 +196,8 @@ fn serve(db: Database, a: &Args) {
         let (server, db, admin_hash) = (server.clone(), db.clone(), admin_hash.clone());
         handles.push(std::thread::spawn(move || {
             while let Ok(req) = server.recv() {
-                handle(&db, &admin_hash, req);
+                // Last line of defence: a panic outside a tenant costs one request, not a worker.
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handle(&db, &admin_hash, req)));
             }
         }));
     }
@@ -269,9 +270,14 @@ fn handle(db: &Database, admin_hash: &str, mut req: Request) {
                     let stmts: Vec<(String, Params)> = body["statements"].as_array().map(|a| a.iter().map(|s| (s["query"].as_str().unwrap_or("").to_string(), params_from_json(&s["params"]))).collect()).unwrap_or_default();
                     db.batch(tenant, &stmts).map(|rs| json!({"results": rs.iter().map(|r| r.to_json()).collect::<Vec<_>>()}))
                 }
-                (Method::Get, ["schema"]) => db.tenant(tenant).map(|t| t.graph.read().cat.to_json()),
-                (Method::Put, ["schema"]) => db.tenant(tenant).and_then(|t| {
+                (Method::Get, ["schema"]) => db.guarded(tenant, |t| {
+                    let g = t.graph.read();
+                    t.check()?;
+                    Ok(g.cat.to_json())
+                }),
+                (Method::Put, ["schema"]) => db.guarded(tenant, |t| {
                     let mut g = t.graph.write();
+                    t.check()?;
                     let r = (|| {
                         for s in body["nodes"].as_array().cloned().unwrap_or_default() {
                             g.set_schema(true, &s)?;
@@ -292,7 +298,11 @@ fn handle(db: &Database, admin_hash: &str, mut req: Request) {
                         }
                     }
                 }),
-                (Method::Get, ["stats"]) => db.tenant(tenant).map(|t| t.graph.read().stats()),
+                (Method::Get, ["stats"]) => db.guarded(tenant, |t| {
+                    let g = t.graph.read();
+                    t.check()?;
+                    Ok(g.stats())
+                }),
                 (Method::Post, ["checkpoint"]) => db.checkpoint(tenant).map(|_| json!({"ok": true})),
                 _ => Err(Error::NotFound("route".into())),
             }

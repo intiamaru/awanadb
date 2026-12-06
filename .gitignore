@@ -2,7 +2,8 @@ target/
 *.seg
 *.wal
 /bench/data/
-/bench/out/
+/bench/out/*-db/
+/bench/out/*-db
 __pycache__/
 node_modules/
 dist/

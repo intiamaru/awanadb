@@ -242,3 +242,48 @@ fn factorized_counts_equal_walked_counts() {
     g.checkpoint().unwrap();
     check(&mut g, "re-checkpointed");
 }
+
+/// Whatever text arrives, the parser answers with a query or an error. It never panics, and
+/// a statement that parses also runs or fails cleanly on a small graph.
+#[test]
+fn random_statements_never_panic() {
+    let d = tempfile::tempdir().unwrap();
+    let mut g = open(d.path());
+    social(&mut g);
+    let words = [
+        "MATCH", "OPTIONAL", "WHERE", "RETURN", "WITH", "UNWIND", "AS", "CREATE", "MERGE", "SET", "DELETE", "DETACH", "REMOVE", "ORDER", "BY", "LIMIT", "SKIP",
+        "DISTINCT", "AND", "OR", "NOT", "IN", "IS", "NULL", "CALL", "YIELD", "ON", "INDEX", "UNIQUE", "CASE", "WHEN", "THEN", "ELSE", "END", "DESC", "count", "collect",
+        "sum", "shortestPath", "vector.search", "graph.ppr", "db.labels", "(", ")", "[", "]", "{", "}", ",", ":", ".", "|", "*", "+", "-", "/", "%", "=", "<>", "<", ">",
+        "<=", ">=", "..", "->", "<-", "--", "$p", "a", "b", "r", "n", "Person", "City", "KNOWS", "LIVES_IN", "name", "age", "'x'", "\"y", "'", "1", "2.5", "-3", "1e999",
+        "99999999999999999999", "true", "null", ";", "\n", "é", "\u{0}", "`", "//", "/*",
+    ];
+    let mut s = 2024u64;
+    let mut rnd = |n: usize| {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        (s % n as u64) as usize
+    };
+    let starts = ["MATCH (a:Person)", "MATCH (a)-[r:KNOWS]->(b)", "RETURN", "UNWIND [1, 2] AS n", "CREATE (n:Person {name: 'z'})", "CALL db.labels()", "MATCH (a) WHERE a.age >", ""];
+    let params = p(&[("p", Value::Int(1))]);
+    let (mut parsed, mut ran) = (0, 0);
+    for i in 0..6000 {
+        let mut q = String::from(starts[rnd(starts.len())]);
+        for _ in 0..rnd(14) {
+            q.push(' ');
+            q.push_str(words[rnd(words.len())]);
+        }
+        if let Ok(_) = awanadb::parse(&q) {
+            parsed += 1;
+            // Writes are rolled back by the graph itself when a statement fails; successful
+            // ones are fine too. Every 500 statements the graph must still answer.
+            if g.query(&q, &params).is_ok() {
+                ran += 1;
+            }
+        }
+        if i % 500 == 0 {
+            assert!(run(&mut g, "MATCH (n) RETURN count(*)").parse::<i64>().is_ok());
+        }
+    }
+    assert!(parsed > 50 && ran > 20, "the generator should produce some valid statements: parsed {parsed}, ran {ran}");
+}

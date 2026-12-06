@@ -251,6 +251,11 @@ impl<'a> Run<'a> {
                         }
                         _ => Ok(true),
                     },
+                    Seek::Id(e) => match self.env.eval(g, e, row)? {
+                        Value::Int(i) if i >= 0 && g.alive(NodeId(i as u64)) => visit(NodeId(i as u64), row, used, k),
+                        Value::Node(id) if g.alive(id) => visit(id, row, used, k),
+                        _ => Ok(true),
+                    },
                     Seek::Index(p, e) => {
                         let LabelReq::Is(l) = node.label else { return Ok(true) };
                         let v = self.env.eval(g, e, row)?;

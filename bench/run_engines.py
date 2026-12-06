@@ -70,6 +70,35 @@ if engine in ("kuzu", "ladybug"):
     dialect = "kuzu"
     size = lambda: dir_bytes(work)
     mem = lambda: resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1024 * 1024)
+elif engine == "awana-http":
+    # awanadb as a server, measured the way the other servers are: a client, a socket, JSON.
+    import socket
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "sdk", "python"))
+    from awanadb import Admin
+    binary = os.environ.get("AWANA_BIN", os.path.join(os.path.dirname(__file__), "..", "target", "release", "awana"))
+    shutil.rmtree(work, ignore_errors=True)
+    subprocess.run([binary, "import", "social", "--data", work,
+                    "--nodes", ",".join(f"{l}={csv}/{f}.csv" for l, f in [("Person", "person"), ("City", "city"), ("Interest", "interest")]),
+                    "--edges", ",".join(f"{t}={csv}/{f}.csv" for t, f in [("FOLLOWS:Person:Person", "follows"), ("LIVES_IN:Person:City", "lives_in"), ("HAS_INTEREST:Person:Interest", "has_interest")])],
+                   check=True, stdout=subprocess.DEVNULL)
+    sk = socket.socket(); sk.bind(("127.0.0.1", 0)); port = sk.getsockname()[1]; sk.close()
+    server = subprocess.Popen([binary, "serve", "--data", work, "--port", str(port)], env={**os.environ, "AWANA_ADMIN_KEY": "bench"}, stderr=subprocess.DEVNULL)
+    import atexit
+    atexit.register(server.terminate)
+    for _ in range(100):
+        try:
+            socket.create_connection(("127.0.0.1", port), timeout=0.2).close(); break
+        except OSError:
+            time.sleep(0.05)
+    import urllib.request
+    info["version"] = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/health"))["version"]
+    info["idle_mb"] = round(int(subprocess.check_output(["ps", "-o", "rss=", "-p", str(server.pid)]).split()[0]) / 1024, 1)
+    client = Admin(f"http://127.0.0.1:{port}", "bench", timeout=600).connect("social")
+    def run(q, p):
+        return client.query(q, p).rows
+    dialect = "awana"
+    size = lambda: dir_bytes(work)
+    mem = lambda: int(subprocess.check_output(["ps", "-o", "rss=", "-p", str(server.pid)]).split()[0]) / 1024
 elif engine == "neo4j":
     from neo4j import GraphDatabase
     drv = GraphDatabase.driver("bolt://localhost:7688", auth=("neo4j", "benchbench"))

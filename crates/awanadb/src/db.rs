@@ -9,7 +9,8 @@ use parking_lot::{Mutex, RwLock};
 use serde_json::{json, Value as J};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -17,6 +18,18 @@ pub struct Tenant {
     pub name: String,
     pub graph: RwLock<Graph>,
     last_used: AtomicU64,
+    /// Set when a request panicked while it held this tenant: its memory can no longer be trusted.
+    broken: AtomicBool,
+}
+
+impl Tenant {
+    /// Call after taking the graph lock: refuses to touch a tenant that is being reloaded.
+    pub fn check(&self) -> Result<()> {
+        if self.broken.load(Ordering::Acquire) {
+            return Err(Error::Internal("the tenant is being reloaded after an internal error; retry".into()));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -146,7 +159,7 @@ impl Database {
         let cfg = self.config(name)?;
         let num = |k: &str| cfg[k].as_u64().unwrap_or(0);
         let g = Graph::open(&self.dir(name), Options { sync: self.opts.sync, checkpoint_bytes: self.opts.checkpoint_bytes, max_nodes: num("max_nodes"), max_edges: num("max_edges"), max_bytes: num("max_bytes") })?;
-        let t = Arc::new(Tenant { name: name.to_string(), graph: RwLock::new(g), last_used: AtomicU64::new(now) });
+        let t = Arc::new(Tenant { name: name.to_string(), graph: RwLock::new(g), last_used: AtomicU64::new(now), broken: AtomicBool::new(false) });
         open.insert(name.to_string(), t.clone());
         // Close the least recently used tenants nobody is holding.
         while open.len() > self.opts.max_open.max(1) {
@@ -161,29 +174,52 @@ impl Database {
         Ok(t)
     }
 
+    /// Runs `f` on a tenant and contains a panic inside it. One tenant's bug must not take the
+    /// server, or the other tenants, down: the tenant is closed, the caller gets an `internal`
+    /// error, and the next request reopens the tenant from disk, at its last committed state.
+    pub fn guarded<T>(&self, name: &str, f: impl FnOnce(&Tenant) -> Result<T>) -> Result<T> {
+        let t = self.tenant(name)?;
+        match catch_unwind(AssertUnwindSafe(|| f(&t))) {
+            Ok(r) => r,
+            Err(p) => {
+                t.broken.store(true, Ordering::Release);
+                let mut open = self.open.lock();
+                if open.get(name).map(|x| Arc::ptr_eq(x, &t)).unwrap_or(false) {
+                    open.remove(name);
+                }
+                let what = p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_default();
+                Err(Error::Internal(format!("the engine hit a bug while serving this request ({what}); the tenant was reloaded from its last committed state")))
+            }
+        }
+    }
+
     /// Runs one query against a tenant: shared lock for reads, exclusive lock for writes.
     pub fn query(&self, tenant: &str, text: &str, params: &Params) -> Result<Rows> {
-        let q = parse(text)?;
-        let t = self.tenant(tenant)?;
-        if q.is_write {
-            let mut g = t.graph.write();
-            let r = g.run(&q, params, self.opts.query_timeout)?;
-            Ok(render(&g, r))
-        } else {
-            let g = t.graph.read();
-            let r = crate::cypher::exec::execute(crate::cypher::exec::Access::Ro(&g), &q, params, self.opts.query_timeout)?;
-            Ok(render(&g, r))
-        }
+        let q = parse_guarded(text)?;
+        self.guarded(tenant, |t| {
+            if q.is_write {
+                let mut g = t.graph.write();
+                t.check()?;
+                let r = g.run(&q, params, self.opts.query_timeout)?;
+                Ok(render(&g, r))
+            } else {
+                let g = t.graph.read();
+                t.check()?;
+                let r = crate::cypher::exec::execute(crate::cypher::exec::Access::Ro(&g), &q, params, self.opts.query_timeout)?;
+                Ok(render(&g, r))
+            }
+        })
     }
 
     /// Runs several statements as one atomic transaction and returns each result.
     pub fn batch(&self, tenant: &str, statements: &[(String, Params)]) -> Result<Vec<Rows>> {
         let mut parsed = Vec::with_capacity(statements.len());
         for (text, _) in statements {
-            parsed.push(parse(text)?);
+            parsed.push(parse_guarded(text)?);
         }
-        let t = self.tenant(tenant)?;
+        self.guarded(tenant, |t| {
         let mut g = t.graph.write();
+        t.check()?;
         let mut out = Vec::with_capacity(parsed.len());
         let mut checkpoint = false;
         for (q, (_, params)) in parsed.iter().zip(statements) {
@@ -203,11 +239,21 @@ impl Database {
             g.checkpoint()?;
         }
         Ok(out)
+        })
     }
 
     pub fn checkpoint(&self, tenant: &str) -> Result<()> {
-        self.tenant(tenant)?.graph.write().checkpoint()
+        self.guarded(tenant, |t| {
+            let mut g = t.graph.write();
+            t.check()?;
+            g.checkpoint()
+        })
     }
+}
+
+/// Parsing touches no tenant, so a panic in the parser only needs to become an error.
+fn parse_guarded(text: &str) -> Result<crate::cypher::ast::Query> {
+    catch_unwind(|| parse(text)).unwrap_or_else(|_| Err(Error::Internal("the parser hit a bug on this statement".into())))
 }
 
 fn render(g: &Graph, r: crate::cypher::exec::QueryResult) -> Rows {

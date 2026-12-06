@@ -18,7 +18,7 @@ The engine is a Rust library (`awanadb`) with a thin HTTP server (`awana`). Few 
 the server. Parallel work uses scoped threads from `std`.
 
 ## Consequences
-- The server is a 1.4 MB binary that idles at under 3 MB of memory.
+- The server is a 1.5 MB binary that idles at under 3 MB of memory.
 - The library can be embedded (Rust today; Python and Node bindings can wrap the same crate).
 - Clustering, which the BEAM would have given cheaply, has to be designed separately. Tenants
   are independent directories, so the first step is placing tenants on nodes, not sharding a graph.

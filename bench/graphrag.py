@@ -200,6 +200,7 @@ def main():
     ap.add_argument("--n", type=int, default=1000)
     ap.add_argument("--configs", default="bm25,dense,hipporag2,graph,one_call")
     ap.add_argument("--out", type=Path, default=None)
+    ap.add_argument("--dump-queries", type=Path, default=None, help="save the question vectors (.npy) for other harnesses")
     a = ap.parse_args()
 
     s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
@@ -214,7 +215,11 @@ def main():
         admin = Admin(f"http://127.0.0.1:{port}", "bench", timeout=3600)
         d = load_inputs(a.dataset, a.quipu, a.n)
         print(f"{a.dataset}: {len(d['pids'])} passages, {len(d['ekeys'])} entities, {len(d['facts'])} facts, {len(d['qs'])} questions", flush=True)
+        if a.dump_queries:
+            np.save(a.dump_queries, d["qvec"])
         report = {"dataset": a.dataset, "embedder": "BAAI/bge-base-en-v1.5", "idle_rss_mb": round(rss_mb(proc.pid), 1)}
+        if a.out and a.out.exists():  # an evaluation of a graph built earlier keeps that build's numbers
+            report.update({k: v for k, v in json.loads(a.out.read_text()).items() if k in ("build_s", "idle_rss_mb")})
         if fresh:
             admin.create_tenant(a.dataset)
         db = admin.connect(a.dataset)

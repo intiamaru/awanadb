@@ -64,7 +64,7 @@ Property types for declared schemas: `BOOL`, `INT`, `FLOAT`, `STRING`, `LIST`, `
 
 | Call | Yields | What it does |
 |---|---|---|
-| `vector.search(label, property, vector, k [, ef])` | `node, score` | nearest nodes by cosine similarity |
+| `vector.search(label, property, vector, k [, ef])` | `node, score` | nearest nodes by cosine similarity; `ef` is the search width (default 256, or 4 × k if larger) |
 | `text.search(label, property, query, k)` | `node, score` | best BM25 matches |
 | `graph.ppr(seeds, {options})` | `node, score` | personalized PageRank from the seeds |
 | `graph.retrieve({options})` | `node, score` | vector + text seeds, PageRank, top nodes of a label |
@@ -76,12 +76,12 @@ probability, default 0.5), `eps` (residual threshold, default 1e-6; larger is fa
 types to follow), `weight` (edge property used as weight), `label` (return only this label),
 `limit`, `max_work`.
 
-`graph.retrieve` options: `label` (required), `vector: {property, value, k, weight, scores}`,
+`graph.retrieve` options: `label` (required), `vector: {property, value, k, weight, scores, ef}`,
 `text: {property, query, k, weight, scores}`, `link`, `seeds`, `limit`, `ppr: false` to skip
 PageRank, and the `graph.ppr` options. Vector and text hits are fused by rank; with
 `scores: true` a hit weighs `weight` × its score scaled to 0..1 within its list.
 
-`link: {label, property, value, k, via, keep, rarity}` finds seeds through linking nodes. The
+`link: {label, property, value, k, via, keep, rarity, ef}` finds seeds through linking nodes. The
 `k` nodes of `label` nearest to the vector (default: the one in `vector`) pass their scaled
 score to their neighbours over `via` edges; a neighbour's weight is the mean of what it
 received divided by its number of `rarity` edges; the best `keep` neighbours become seeds.

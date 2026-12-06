@@ -12,5 +12,7 @@ repository = "https://github.com/intiamaru/awanadb"
 opt-level = 3
 lto = "fat"
 codegen-units = 1
-panic = "abort"
+# Panics unwind so the server can contain one in a single request (see Database::guarded).
+panic = "unwind"
 debug = false
+strip = true
