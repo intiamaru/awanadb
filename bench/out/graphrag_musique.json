@@ -1,0 +1,86 @@
+{
+ "dataset": "musique",
+ "embedder": "BAAI/bge-base-en-v1.5",
+ "idle_rss_mb": 1.0,
+ "build_s": 656.2,
+ "stats": {
+  "nodes": 290067,
+  "edges": 796037,
+  "labels": {
+   "Passage": 11641,
+   "Entity": 109013,
+   "Fact": 169413
+  },
+  "types": {
+   "MENTIONS": 169867,
+   "REL": 161837,
+   "ABOUT": 338830,
+   "SAME_AS": 125503
+  },
+  "segment_bytes": 986351752,
+  "wal_bytes": 8,
+  "delta_ops": 0,
+  "seq": 779,
+  "ms": 5.539
+ },
+ "disk_mb": 940.7,
+ "configs": {
+  "bm25": {
+   "recall@2": 33.6,
+   "recall@5": 43.0,
+   "p50_ms": 0.58,
+   "p95_ms": 0.71,
+   "n": 1000
+  },
+  "dense_ef40": {
+   "recall@2": 39.2,
+   "recall@5": 50.8,
+   "p50_ms": 0.4,
+   "p95_ms": 0.46,
+   "n": 1000
+  },
+  "dense": {
+   "recall@2": 41.5,
+   "recall@5": 53.8,
+   "p50_ms": 0.68,
+   "p95_ms": 0.79,
+   "n": 1000
+  },
+  "dense_exact": {
+   "recall@2": 41.7,
+   "recall@5": 54.1,
+   "p50_ms": 3.06,
+   "p95_ms": 3.41,
+   "n": 1000
+  },
+  "one_call": {
+   "recall@2": 39.1,
+   "recall@5": 53.4,
+   "p50_ms": 4.64,
+   "p95_ms": 5.7,
+   "n": 1000
+  },
+  "hipporag2": {
+   "recall@2": 45.2,
+   "recall@5": 60.5,
+   "p50_ms": 6.81,
+   "p95_ms": 9.06,
+   "n": 1000
+  },
+  "engine": {
+   "recall@2": 45.2,
+   "recall@5": 60.5,
+   "p50_ms": 6.22,
+   "p95_ms": 7.8,
+   "n": 1000
+  },
+  "engine_eps5": {
+   "recall@2": 45.1,
+   "recall@5": 60.5,
+   "p50_ms": 3.17,
+   "p95_ms": 3.76,
+   "n": 1000
+  }
+ },
+ "serving_rss_mb": 594.8
+}

@@ -1,0 +1,273 @@
+{
+ "engine": "ladybug",
+ "version": "0.15.3",
+ "load_seconds": 2.02,
+ "disk_mb": 214.6,
+ "mem_after_load_mb": 1111.6,
+ "mem_after_queries_mb": 1689.6,
+ "queries": [
+  {
+   "name": "q1 top-3 most followed",
+   "runs": 5,
+   "min_ms": 314.7436250001192,
+   "median_ms": 336.42958430573344,
+   "p95_ms": 426.0315829887986,
+   "total_ms": 1755.5534592829645,
+   "result": [
+    [
+     0,
+     55019
+    ],
+    [
+     1,
+     19100
+    ],
+    [
+     2,
+     13952
+    ]
+   ],
+   "error": null
+  },
+  {
+   "name": "q2 city of the most followed",
+   "runs": 5,
+   "min_ms": 448.89200013130903,
+   "median_ms": 476.65783390402794,
+   "p95_ms": 500.1402082853019,
+   "total_ms": 2375.7953764870763,
+   "result": [
+    [
+     0,
+     55019,
+     "City0001"
+    ]
+   ],
+   "error": null
+  },
+  {
+   "name": "q3 youngest cities of a country",
+   "runs": 5,
+   "min_ms": 27.559875044971704,
+   "median_ms": 28.116374742239714,
+   "p95_ms": 36.88749996945262,
+   "total_ms": 148.98737473413348,
+   "result": [
+    [
+     "City0623",
+     16.0
+    ],
+    [
+     "City1375",
+     16.0
+    ],
+    [
+     "City0612",
+     17.0
+    ],
+    [
+     "City0989",
+     17.0
+    ],
+    [
+     "City1719",
+     17.0
+    ]
+   ],
+   "error": null
+  },
+  {
+   "name": "q4 people aged 30-40 by country",
+   "runs": 5,
+   "min_ms": 29.634374659508467,
+   "median_ms": 30.922708567231894,
+   "p95_ms": 33.3814169280231,
+   "total_ms": 155.4520004428923,
+   "result": [
+    [
+     "Country00",
+     73933
+    ],
+    [
+     "Country01",
+     8647
+    ],
+    [
+     "Country03",
+     696
+    ]
+   ],
+   "error": null
+  },
+  {
+   "name": "q5 women with an interest in a city",
+   "runs": 5,
+   "min_ms": 14.815333299338818,
+   "median_ms": 15.39866579696536,
+   "p95_ms": 19.044958986341953,
+   "total_ms": 81.16804156452417,
+   "result": [
+    [
+     8601
+    ]
+   ],
+   "error": null
+  },
+  {
+   "name": "q6 cities with most women with an interest",
+   "runs": 5,
+   "min_ms": 8.227709215134382,
+   "median_ms": 8.349749725311995,
+   "p95_ms": 9.103290736675262,
+   "total_ms": 42.47120814397931,
+   "result": [
+    [
+     "City0000",
+     8601
+    ],
+    [
+     "City0001",
+     3054
+    ],
+    [
+     "City0002",
+     1560
+    ],
+    [
+     "City0003",
+     1032
+    ],
+    [
+     "City0004",
+     691
+    ]
+   ],
+   "error": null
+  },
+  {
+   "name": "q7 count all 2-hop follow paths",
+   "runs": 5,
+   "min_ms": 8.662957698106766,
+   "median_ms": 10.611250065267086,
+   "p95_ms": 11.507624760270119,
+   "total_ms": 51.87849886715412,
+   "result": [
+    [
+     278207503
+    ]
+   ],
+   "error": null
+  },
+  {
+   "name": "q8 count filtered 2-hop follow paths",
+   "runs": 5,
+   "min_ms": 193.42050002887845,
+   "median_ms": 200.30912477523088,
+   "p95_ms": 222.0792081207037,
+   "total_ms": 1011.9195417501032,
+   "result": [
+    [
+     122260944
+    ]
+   ],
+   "error": null
+  },
+  {
+   "name": "q9 point lookup by key (x1000)",
+   "runs": 1000,
+   "min_ms": 2.238666173070669,
+   "median_ms": 2.4352502077817917,
+   "p95_ms": 2.531082835048437,
+   "total_ms": 2478.3612126484513,
+   "result": [
+    [
+     "Fabi237177",
+     65
+    ]
+   ],
+   "error": null
+  },
+  {
+   "name": "q10 who a person follows (x1000)",
+   "runs": 1000,
+   "min_ms": 0.42404187843203545,
+   "median_ms": 0.8012079633772373,
+   "p95_ms": 2.387292217463255,
+   "total_ms": 1010.649741627276,
+   "result": [
+    [
+     159229
+    ],
+    [
+     11181
+    ],
+    [
+     145302
+    ],
+    [
+     238088
+    ],
+    [
+     45951
+    ]
+   ],
+   "error": null
+  },
+  {
+   "name": "q11 followers of a person (x200)",
+   "runs": 200,
+   "min_ms": 0.37399958819150925,
+   "median_ms": 0.43395766988396645,
+   "p95_ms": 0.6130407564342022,
+   "total_ms": 100.56552942842245,
+   "result": [
+    [
+     55019
+    ]
+   ],
+   "error": null
+  },
+  {
+   "name": "q12 distinct friends of friends (x200)",
+   "runs": 200,
+   "min_ms": 0.928250141441822,
+   "median_ms": 1.7874171026051044,
+   "p95_ms": 4.069917369633913,
+   "total_ms": 411.42134089022875,
+   "result": [
+    [
+     568
+    ]
+   ],
+   "error": null
+  },
+  {
+   "name": "q13 count 3-hop paths from a person (x50)",
+   "runs": 50,
+   "min_ms": 2.1959999576210976,
+   "median_ms": 7.964791264384985,
+   "p95_ms": 11.41162496060133,
+   "total_ms": 375.37508085370064,
+   "result": [
+    [
+     7269
+    ]
+   ],
+   "error": null
+  },
+  {
+   "name": "q14 shortest follow path (x100)",
+   "runs": 100,
+   "min_ms": 2.423458267003298,
+   "median_ms": 8.679833728820086,
+   "p95_ms": 28.755917213857174,
+   "total_ms": 1268.7266250140965,
+   "result": [
+    [
+     3
+    ]
+   ],
+   "error": null
+  }
+ ]
+}

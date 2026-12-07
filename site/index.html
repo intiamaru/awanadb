@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>awanadb: a graph database where every customer gets their own graph</title>
+<meta name="description" content="awanadb is an open-source graph database written in Rust. Every tenant has its own graph, schema and indexes; an idle tenant costs no memory; vector search, text search and PageRank retrieval run inside the engine.">
+<meta name="robots" content="noindex">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=Instrument+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23171310'/%3E%3Cpath d='M16 5l11 11-11 11L5 16z' fill='none' stroke='%23e3a72f' stroke-width='3'/%3E%3Cpath d='M16 12l4 4-4 4-4-4z' fill='%23c9364f'/%3E%3C/svg%3E">
+<style>
+:root{
+  --wool:#f5f0e6; --wool2:#ebe3d3; --ink:#1a1512; --muted:#655c52; --line:#d9cfbc; --card:#fffcf6;
+  --red:#c9364f; --gold:#d6951b; --indigo:#2f3e9e; --teal:#1f8a7d; --night:#171310; --nightfg:#f1e9da;
+}
+@media (prefers-color-scheme: dark){
+  :root{ --wool:#171310; --wool2:#1f1a16; --ink:#f1e9da; --muted:#a99f90; --line:#342c25; --card:#1d1814;
+         --red:#e5566e; --gold:#e3a72f; --indigo:#8191ee; --teal:#4dbdae; --night:#0e0b09; }
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--wool);color:var(--ink);font:16px/1.6 "Instrument Sans",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:var(--red)}
+code,pre,.mono{font-family:"IBM Plex Mono",ui-monospace,monospace}
+.wrap{max-width:1100px;margin:0 auto;padding:0 22px}
+.preview{background:var(--night);color:var(--nightfg);font:500 13px "IBM Plex Mono",monospace;text-align:center;padding:7px 12px;letter-spacing:.02em}
+/* the woven band: the page's signature */
+.band{height:14px;background:
+  repeating-linear-gradient(90deg,var(--red) 0 46px,var(--night) 46px 52px,var(--gold) 52px 70px,var(--night) 70px 76px,var(--indigo) 76px 122px,var(--night) 122px 128px,var(--teal) 128px 146px,var(--night) 146px 152px)}
+.band.thin{height:6px}
+header{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--wool) 90%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+nav{display:flex;align-items:center;gap:22px;height:62px}
+.logo{display:flex;align-items:center;gap:10px;font:800 22px "Bricolage Grotesque",sans-serif;color:var(--ink);text-decoration:none;letter-spacing:-.01em}
+.logo svg{width:26px;height:26px}
+nav .links{margin-left:auto;display:flex;gap:20px;align-items:center}
+nav .links a{color:var(--muted);text-decoration:none;font-size:15px}
+nav .links a:hover{color:var(--ink)}
+.btn{display:inline-flex;align-items:center;gap:8px;padding:11px 18px;border-radius:4px;font-weight:600;text-decoration:none;border:1.5px solid var(--ink);color:var(--ink);background:transparent}
+.btn.primary{background:var(--ink);color:var(--wool)}
+.btn:hover{transform:translate(-1px,-1px);box-shadow:3px 3px 0 var(--gold)}
+.hero{padding:70px 0 54px;display:grid;grid-template-columns:1.1fr .9fr;gap:52px;align-items:center}
+.eyebrow{font:500 13px "IBM Plex Mono",monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--red)}
+h1{font:800 clamp(38px,5.6vw,64px)/1.02 "Bricolage Grotesque",sans-serif;margin:16px 0 20px;letter-spacing:-.025em}
+h1 em{font-style:normal;background:linear-gradient(transparent 62%,color-mix(in srgb,var(--gold) 55%,transparent) 62%)}
+.lede{font-size:19px;color:var(--muted);max-width:570px}
+.cta{display:flex;gap:12px;margin-top:28px;flex-wrap:wrap}
+.install{margin-top:24px;font:14px "IBM Plex Mono",monospace;background:var(--night);color:var(--nightfg);padding:14px 16px;border-radius:4px;overflow-x:auto;white-space:pre;line-height:1.7}
+.install .c{color:#8f8576}.install .k{color:var(--gold)}
+.loom{width:100%;height:auto}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);border:1.5px solid var(--ink);background:var(--card);margin-bottom:64px}
+.stat{padding:22px 20px;border-right:1px solid var(--line)}
+.stat:last-child{border-right:0}
+.stat b{display:block;font:800 34px/1 "Bricolage Grotesque",sans-serif;letter-spacing:-.02em}
+.stat span{display:block;margin-top:8px;color:var(--muted);font-size:14px;line-height:1.4}
+section{padding:68px 0}
+h2{font:800 clamp(28px,3.8vw,40px)/1.1 "Bricolage Grotesque",sans-serif;margin:0 0 12px;letter-spacing:-.02em}
+h3{font:700 19px "Bricolage Grotesque",sans-serif;margin:0 0 8px}
+.sub{color:var(--muted);max-width:700px;margin:0 0 36px;font-size:17px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+.card{background:var(--card);border:1px solid var(--line);border-top:4px solid var(--c,var(--red));padding:22px}
+.card p{margin:0;color:var(--muted);font-size:15.5px}
+.card .old{margin-top:14px;padding-top:12px;border-top:1px dashed var(--line);font-size:14px}
+.card .old b{color:var(--ink)}
+.dirs{display:grid;grid-template-columns:1fr 1fr;gap:34px;align-items:center}
+.tree{background:var(--night);color:var(--nightfg);padding:22px 24px;border-radius:4px;font:14px/1.75 "IBM Plex Mono",monospace;white-space:pre;overflow-x:auto}
+.tree .d{color:var(--gold)}.tree .n{color:#8f8576}
+ul.plain{list-style:none;padding:0;margin:0}
+ul.plain li{padding:11px 0 11px 30px;border-bottom:1px solid var(--line);position:relative}
+ul.plain li::before{content:"";position:absolute;left:4px;top:19px;width:10px;height:10px;background:var(--red);transform:rotate(45deg)}
+ul.plain li:nth-child(4n+2)::before{background:var(--gold)}ul.plain li:nth-child(4n+3)::before{background:var(--indigo)}ul.plain li:nth-child(4n+4)::before{background:var(--teal)}
+.tablewrap{overflow-x:auto;border:1.5px solid var(--ink);background:var(--card)}
+table{border-collapse:collapse;width:100%;font-size:14.5px}
+th,td{padding:10px 14px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
+th:first-child,td:first-child{text-align:left;white-space:normal}
+thead th{font:500 12.5px "IBM Plex Mono",monospace;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);border-bottom:1.5px solid var(--ink)}
+tbody tr:last-child td{border-bottom:0}
+td.win{font-weight:600;color:var(--teal)}
+tr.us td{background:color-mix(in srgb,var(--gold) 14%,transparent);font-weight:600}
+.note{color:var(--muted);font-size:14.5px;margin-top:14px;max-width:820px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:28px;align-items:start}
+pre.code{margin:0;background:var(--night);color:var(--nightfg);padding:20px 22px;border-radius:4px;font:13.5px/1.7 "IBM Plex Mono",monospace;overflow-x:auto}
+pre.code .k{color:var(--gold)}pre.code .s{color:#9fd3c7}pre.code .c{color:#8f8576}
+.tabs{display:flex;gap:0;border-bottom:1.5px solid var(--ink);margin-bottom:0}
+.tabs button{font:500 14px "IBM Plex Mono",monospace;padding:10px 18px;border:1.5px solid var(--ink);border-bottom:0;background:transparent;color:var(--muted);cursor:pointer;margin-right:-1.5px}
+.tabs button[aria-selected="true"]{background:var(--night);color:var(--nightfg)}
+.panel{display:none}.panel.on{display:block}
+.panel pre.code{border-radius:0 0 4px 4px}
+.dark{background:var(--night);color:var(--nightfg)}
+.dark .sub,.dark .card p{color:#b3a898}
+.dark .card{background:#1f1a16;border-color:#342c25}
+.dark h3{color:var(--nightfg)}
+.limits{display:grid;grid-template-columns:1fr 1fr;gap:36px}
+footer{padding:36px 0 50px;color:var(--muted);font-size:14.5px}
+footer .row{display:flex;gap:20px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+@media (max-width:860px){
+  .hero,.dirs,.two,.limits{grid-template-columns:1fr}
+  .grid3{grid-template-columns:1fr}
+  .stats{grid-template-columns:1fr 1fr}.stat:nth-child(2){border-right:0}.stat:nth-child(-n+2){border-bottom:1px solid var(--line)}
+  nav .links a:not(.btn){display:none}
+  .hero{padding-top:44px}
+}
+.glance{display:grid;grid-template-columns:repeat(2,1fr);gap:18px;margin:0 0 44px}
+@media(max-width:760px){.glance{grid-template-columns:1fr}}
+.gl{background:var(--card);border:1px solid var(--ink);padding:20px 22px 16px}
+.gl h3{margin:0 0 2px;font-size:19px;line-height:1.25;letter-spacing:-.01em}
+.gl .cap{color:var(--muted);font-size:13.5px;margin:0 0 14px}
+.gl .row{display:grid;grid-template-columns:150px 1fr 74px;align-items:center;gap:10px;padding:5px 0;font-size:14.5px}
+.gl .row:hover{background:color-mix(in srgb,var(--muted) 9%,transparent)}
+.gl .track{height:14px}
+.gl .bar{display:block;height:14px;min-width:3px;border-radius:0 4px 4px 0;background:color-mix(in srgb,var(--muted) 42%,transparent)}
+.gl .row.us .bar{background:var(--teal)}
+.gl .row.us .name{font-weight:600}
+.gl .val{text-align:right;font:500 13.5px "IBM Plex Mono",monospace}
+.gl .foot{color:var(--muted);font-size:13.5px;margin:10px 0 0}
+</style>
+</head>
+<body>
+<div class="preview">Preview of version 0.1 · the source repository opens with the announcement</div>
+<header><div class="wrap"><nav>
+  <a class="logo" href="#"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3l13 13-13 13L3 16z" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="M16 10l6 6-6 6-6-6z" fill="var(--red)"/><path d="M16 14l2 2-2 2-2-2z" fill="var(--gold)"/></svg>awanadb</a>
+  <div class="links"><a href="#why">Why</a><a href="#bench">Benchmarks</a><a href="#rag">GraphRAG</a><a href="#start">Quickstart</a><a href="#limits">Limits</a><a class="btn" href="https://github.com/intiamaru/awanadb">GitHub</a></div>
+</nav></div></header>
+
+<main>
+<div class="wrap">
+  <div class="hero">
+    <div>
+      <div class="eyebrow">Open source · Rust · Apache-2.0</div>
+      <h1>A graph database where every customer gets <em>their own graph</em>.</h1>
+      <p class="lede">awanadb stores each tenant as its own graph, with its own schema and indexes. An idle tenant uses no memory. Vector search, text search and PageRank retrieval run inside the engine, so a GraphRAG lookup is one call.</p>
+      <div class="cta"><a class="btn primary" href="#start">Quickstart</a><a class="btn" href="#bench">See the benchmarks</a></div>
+<div class="install"><span class="c"># build the server (a single 1.5 MB binary)</span>
+<span class="k">cargo</span> install --git https://github.com/intiamaru/awanadb awana-server
+<span class="k">awana</span> serve --data ./data</div>
+    </div>
+    <svg class="loom" viewBox="0 0 420 380" role="img" aria-label="A loom holding three separate cloths, one per tenant, each with its own pattern">
+      <rect x="14" y="20" width="392" height="12" rx="2" fill="currentColor"/>
+      <rect x="14" y="340" width="392" height="12" rx="2" fill="currentColor"/>
+      <rect x="20" y="20" width="8" height="332" fill="currentColor"/><rect x="392" y="20" width="8" height="332" fill="currentColor"/>
+      <g stroke="currentColor" stroke-width="1" opacity=".28" id="warp"></g>
+      <g id="cloths"></g>
+      <g font-family="IBM Plex Mono, monospace" font-size="11" fill="currentColor" opacity=".75">
+        <text x="48" y="330">tenant: acme</text><text x="170" y="330">tenant: globex</text><text x="292" y="330">tenant: initech</text>
+      </g>
+    </svg>
+  </div>
+  <div class="stats">
+    <div class="stat"><b>1.5 MB</b><span>server binary. Idles at under 3 MB of memory.</span></div>
+    <div class="stat"><b>3 µs</b><span>point lookup by key, in process. 0.06 ms over HTTP.</span></div>
+    <div class="stat"><b><!-- rag:ms -->5<!-- /rag:ms --> ms</b><span>multi-hop GraphRAG retrieval over 144,000 nodes, one call.</span></div>
+    <div class="stat"><b>0 MB</b><span>memory used by a tenant nobody is querying.</span></div>
+  </div>
+</div>
+<div class="band"></div>
+
+<section id="why"><div class="wrap">
+  <h2>Three things other graph databases make expensive</h2>
+  <p class="sub">awanadb is built for products where each customer, user or agent has its own knowledge graph.</p>
+  <div class="grid3">
+    <div class="card" style="--c:var(--red)"><h3>A graph per customer</h3><p>A tenant is a directory: one segment file, one log. Its data, schema and indexes are physically separate. Deleting a customer is deleting a directory.</p><p class="old"><b>Elsewhere:</b> one shared graph with a <code>tenant_id</code> on every node, or one in-memory graph per customer.</p></div>
+    <div class="card" style="--c:var(--gold)"><h3>Tenants that sit idle</h3><p>The server opens a tenant when a request arrives and closes the least recently used ones. A closed tenant costs disk only. A thousand customers who log in once a week cost almost nothing.</p><p class="old"><b>Elsewhere:</b> memory is provisioned for every graph, used or not.</p></div>
+    <div class="card" style="--c:var(--indigo)"><h3>Retrieval for GraphRAG</h3><p>HNSW vectors, BM25 text and personalized PageRank are procedures inside the engine. <code>graph.retrieve</code> chains them in one call over one snapshot.</p><p class="old"><b>Elsewhere:</b> a graph database, a vector database and a keyword index, kept in sync and queried in turns.</p></div>
+  </div>
+</div></section>
+
+<section class="dark"><div class="wrap">
+  <div class="dirs">
+    <div>
+      <h2>A tenant is a directory</h2>
+      <p class="sub" style="margin-bottom:20px">Every design decision follows from that one.</p>
+      <ul class="plain">
+        <li><b>Immutable segment, memory-mapped.</b> Typed columns per label and sorted adjacency lists. Reads touch memory in order, with no decoding and no locks.</li>
+        <li><b>Node id = label + row.</b> Reading a property is an array access. Following an edge is reading a slice. No index lookup per hop.</li>
+        <li><b>Write-ahead log + delta.</b> A transaction is durable when its checksummed record is written. A checkpoint folds the delta into a new segment with an atomic rename.</li>
+        <li><b>Schema per tenant.</b> Open by default; declare types, required properties and allowed endpoints to make it strict.</li>
+      </ul>
+    </div>
+<div class="tree"><span class="d">data/tenants/</span>
+├── <span class="d">acme/</span>
+│   ├── graph.seg    <span class="n"># columns, adjacency, indexes</span>
+│   ├── graph.wal    <span class="n"># writes since last checkpoint</span>
+│   └── tenant.json  <span class="n"># key hash, quotas</span>
+├── <span class="d">globex/</span>
+│   ├── graph.seg
+│   └── ...
+└── <span class="d">initech/</span>         <span class="n"># idle: closed, 0 MB of memory</span>
+    └── ...</div>
+  </div>
+</div></section>
+<div class="band thin"></div>
+
+<section id="bench"><div class="wrap">
+  <h2>Measured, with the conditions stated</h2>
+  <p class="sub">A social graph of 100,000 people and 2.3 million edges on one laptop. Median milliseconds, lower is better. Every engine returned the same answers.</p>
+<!-- glance --><div class="glance"><div class="gl"><h3>Finding one record: 5× to 25× faster</h3><p class="cap">Lookup by key. Shorter is better.</p><div class="row us" title="awanadb: 0.061 ms"><span class="name">awanadb</span><span class="track"><span class="bar" style="width:3.9%"></span></span><span class="val">0.061 ms</span></div><div class="row" title="FalkorDB: 0.34 ms"><span class="name">FalkorDB</span><span class="track"><span class="bar" style="width:21.5%"></span></span><span class="val">0.34 ms</span></div><div class="row" title="Neo4j: 0.91 ms"><span class="name">Neo4j</span><span class="track"><span class="bar" style="width:58.5%"></span></span><span class="val">0.91 ms</span></div><div class="row" title="Kuzu: 1.56 ms"><span class="name">Kuzu</span><span class="track"><span class="bar" style="width:100.0%"></span></span><span class="val">1.56 ms</span></div><p class="foot">Servers over the network; Kuzu runs inside the program. awanadb inside the program: 0.003 ms.</p></div><div class="gl"><h3>Counting 56 million paths: milliseconds, not seconds</h3><p class="cap">Every friend-of-a-friend path in the graph. Shorter is better.</p><div class="row us" title="awanadb: 2.35 ms"><span class="name">awanadb</span><span class="track"><span class="bar" style="width:0.4%"></span></span><span class="val">2.35 ms</span></div><div class="row" title="Kuzu: 5.60 ms"><span class="name">Kuzu</span><span class="track"><span class="bar" style="width:0.4%"></span></span><span class="val">5.60 ms</span></div><div class="row" title="FalkorDB: 1434 ms"><span class="name">FalkorDB</span><span class="track"><span class="bar" style="width:20.5%"></span></span><span class="val">1434 ms</span></div><div class="row" title="Neo4j: 6996 ms"><span class="name">Neo4j</span><span class="track"><span class="bar" style="width:100.0%"></span></span><span class="val">6996 ms</span></div></div><div class="gl"><h3>2,000 customers in 17 MB of memory</h3><p class="cap">Each customer has their own small graph. Shorter is better.</p><div class="row us" title="awanadb: 16.6 MB"><span class="name">awanadb</span><span class="track"><span class="bar" style="width:4.6%"></span></span><span class="val">16.6 MB</span></div><div class="row" title="FalkorDB: 360 MB"><span class="name">FalkorDB</span><span class="track"><span class="bar" style="width:100.0%"></span></span><span class="val">360 MB</span></div><p class="foot">A customer nobody is querying uses no memory at all.</p></div><div class="gl"><h3>Multi-hop retrieval: 250× faster, and finds more</h3><p class="cap">Time to fetch the passages for one question. Shorter is better.</p><div class="row us" title="awanadb: 5.42 ms"><span class="name">awanadb</span><span class="track"><span class="bar" style="width:0.4%"></span></span><span class="val">5.42 ms</span></div><div class="row" title="Same method in Postgres: 1354 ms"><span class="name">Same method in Postgres</span><span class="track"><span class="bar" style="width:100.0%"></span></span><span class="val">1354 ms</span></div><p class="foot">It also finds more of the right passages: 83.3 against 77.2 of every 100.</p></div></div><!-- /glance -->
+  <div class="tablewrap"><table>
+    <thead><tr><th>Query</th><th>awanadb<br>in process</th><th>awanadb<br>HTTP</th><th>Kuzu<br>in process</th><th>Neo4j<br>Bolt</th><th>FalkorDB</th></tr></thead>
+    <tbody>
+<!-- bench:rows -->
+      <tr><td>Point lookup by key</td><td class="win">0.003</td><td>0.061</td><td>1.56</td><td>0.91</td><td>0.34</td></tr>
+      <tr><td>Who a person follows</td><td class="win">0.005</td><td>0.065</td><td>0.93</td><td>1.41</td><td>0.38</td></tr>
+      <tr><td>Distinct friends of friends</td><td class="win">0.029</td><td>0.092</td><td>2.23</td><td>0.98</td><td>0.36</td></tr>
+      <tr><td>Count 3-hop paths from a person</td><td class="win">0.045</td><td>0.11</td><td>7.17</td><td>6.70</td><td>0.69</td></tr>
+      <tr><td>Shortest path between two people</td><td class="win">0.28</td><td>0.35</td><td>2.69</td><td>1.47</td><td>0.43</td></tr>
+      <tr><td>Count every 2-hop path (55.9 million)</td><td>2.97</td><td class="win">2.35</td><td>5.60</td><td>6996</td><td>1434</td></tr>
+      <tr><td>Top 3 most followed (2.3M edges)</td><td>45.3</td><td class="win">42.7</td><td>110</td><td>646</td><td>553</td></tr>
+      <tr><td>People aged 30–40 by country</td><td>4.64</td><td>4.51</td><td class="win">2.95</td><td>36.2</td><td>8.18</td></tr>
+<!-- /bench:rows -->
+    </tbody>
+  </table></div>
+  <p class="note">awanadb is fastest on 13 of the 14 queries; Kuzu wins one aggregation (last row). “In process” is the engine as a library, with no socket; Kuzu is measured the same way. Neo4j and FalkorDB run in Docker with default settings. All 14 queries, the scripts and the caveats are in <a href="https://github.com/intiamaru/awanadb/blob/main/bench/RESULTS.md">bench/RESULTS.md</a>. These are small graphs; nothing here says how any engine behaves at a billion edges.</p>
+</div></section>
+
+<section id="rag" class="dark"><div class="wrap">
+  <h2>Multi-hop retrieval in one call</h2>
+  <p class="sub">The HippoRAG 2 pipeline (facts link the question to entities, PageRank ranks the passages) as a single procedure. Benchmark: 2WikiMultihopQA, the paper's 1,000 questions, recall@5.</p>
+  <div class="two">
+<pre class="code"><span class="k">CALL</span> graph.retrieve({
+  label: <span class="s">'Passage'</span>, limit: 5,
+  link:   {label: <span class="s">'Fact'</span>, property: <span class="s">'emb'</span>, k: 5,
+           via: <span class="s">'ABOUT'</span>, keep: 5, rarity: <span class="s">'MENTIONS'</span>},
+  vector: {property: <span class="s">'emb'</span>, value: $question,
+           k: 200, weight: 0.05, scores: true},
+  types:  [<span class="s">'MENTIONS'</span>, <span class="s">'REL'</span>, <span class="s">'SAME_AS'</span>],
+  weight: <span class="s">'w'</span>
+}) <span class="k">YIELD</span> node, score
+<span class="k">RETURN</span> node.text, score</pre>
+    <div>
+      <div class="tablewrap" style="border-color:#4a4037;background:#1f1a16"><table>
+        <thead><tr><th>Same data, same vectors</th><th>recall@5</th><th>p50</th></tr></thead>
+        <tbody>
+<!-- rag:rows -->
+          <tr><td>Text search (BM25)</td><td>66.1</td><td>0.29 ms</td></tr>
+          <tr><td>Vector search</td><td>71.0</td><td>0.49 ms</td></tr>
+          <tr><td><b>awanadb, one <code>graph.retrieve</code> call</b></td><td class="win">83.3</td><td class="win">5.4 ms</td></tr>
+          <tr><td>The same pipeline in Postgres (pgvector + SQL)</td><td>77.2</td><td>1,354 ms</td></tr>
+<!-- /rag:rows -->
+        </tbody>
+      </table></div>
+      <p class="note" style="color:#b3a898"><!-- rag:note -->1,000 questions, bge-base embeddings (110 M parameters), no LLM at question time. Same call on HotpotQA: 90.7 at 6.0 ms; MuSiQue: 60.5 at 6.2 ms. The HippoRAG 2 paper reports 90.4 on this dataset with a 7 B-parameter embedder and an LLM filtering the facts; this table is about what the engine adds, with the model held fixed.<!-- /rag:note --></p>
+    </div>
+  </div>
+</div></section>
+<div class="band thin"></div>
+
+<section id="start"><div class="wrap">
+  <h2>Quickstart</h2>
+  <p class="sub">Start the server, create a tenant, write and read. Any HTTP client is a driver.</p>
+  <div class="tabs" role="tablist">
+    <button role="tab" aria-selected="true" data-t="curl">curl</button><button role="tab" aria-selected="false" data-t="py">Python</button><button role="tab" aria-selected="false" data-t="ts">TypeScript</button><button role="tab" aria-selected="false" data-t="rs">Rust (embedded)</button>
+  </div>
+  <div class="panel on" id="p-curl"><pre class="code"><span class="k">export</span> AWANA_ADMIN_KEY=change-me
+awana serve --data ./data &amp;
+
+<span class="c"># a tenant, with its own key</span>
+KEY=$(curl -s localhost:7474/v1/tenants -H <span class="s">"Authorization: Bearer $AWANA_ADMIN_KEY"</span> \
+        -d <span class="s">'{"name": "acme"}'</span> | jq -r .key)
+
+curl -s localhost:7474/v1/t/acme/query -H <span class="s">"Authorization: Bearer $KEY"</span> -d <span class="s">'{
+  "query": "CREATE (a:Person {name: $n})-[:KNOWS]->(:Person {name: \"Bea\"})",
+  "params": {"n": "Ana"}}'</span>
+
+curl -s localhost:7474/v1/t/acme/query -H <span class="s">"Authorization: Bearer $KEY"</span> \
+  -d <span class="s">'{"query": "MATCH (a:Person)-[:KNOWS]->(b) RETURN a.name, b.name"}'</span></pre></div>
+  <div class="panel" id="p-py"><pre class="code"><span class="k">from</span> awanadb <span class="k">import</span> Admin
+
+admin = Admin(<span class="s">"http://localhost:7474"</span>, key=<span class="s">"change-me"</span>)
+admin.create_tenant(<span class="s">"acme"</span>)
+db = admin.connect(<span class="s">"acme"</span>)
+
+db.query(<span class="s">"CREATE VECTOR INDEX ON :Chunk(emb)"</span>)
+db.query(<span class="s">"UNWIND $rows AS r CREATE (c:Chunk) SET c = r"</span>, rows=[
+    {<span class="s">"id"</span>: 1, <span class="s">"text"</span>: <span class="s">"Cusco was the Inca capital"</span>, <span class="s">"emb"</span>: [1, 0, 0]},
+    {<span class="s">"id"</span>: 2, <span class="s">"text"</span>: <span class="s">"Lima is on the coast"</span>, <span class="s">"emb"</span>: [0, 1, 0]},
+])
+
+<span class="k">for</span> row <span class="k">in</span> db.vector_search(<span class="s">"Chunk"</span>, <span class="s">"emb"</span>, [0.9, 0.1, 0], k=1, returning=<span class="s">"node.text"</span>):
+    print(row)</pre></div>
+  <div class="panel" id="p-ts"><pre class="code"><span class="k">import</span> { Admin } <span class="k">from</span> <span class="s">"awanadb"</span>;
+
+<span class="k">const</span> admin = <span class="k">new</span> Admin({ url: <span class="s">"http://localhost:7474"</span>, key: <span class="s">"change-me"</span> });
+<span class="k">await</span> admin.createTenant(<span class="s">"acme"</span>);
+<span class="k">const</span> db = admin.connect(<span class="s">"acme"</span>);
+
+<span class="k">await</span> db.query(<span class="s">"CREATE (:Person {name: $name})"</span>, { name: <span class="s">"Ana"</span> });
+<span class="k">const</span> people = <span class="k">await</span> db.query(<span class="s">"MATCH (p:Person) RETURN p.name AS name"</span>);
+console.log(people.records());  <span class="c">// [{ name: "Ana" }]</span></pre></div>
+  <div class="panel" id="p-rs"><pre class="code"><span class="k">use</span> awanadb::{Graph, Options, Params};
+
+<span class="k">let mut</span> g = Graph::open(<span class="s">"./acme"</span>, Options::default())?;
+g.query(<span class="s">"CREATE (:Person {name: 'Ana'})-[:KNOWS]->(:Person {name: 'Bea'})"</span>, &amp;Params::default())?;
+<span class="k">let</span> r = g.query(<span class="s">"MATCH (a)-[:KNOWS]->(b) RETURN a.name, b.name"</span>, &amp;Params::default())?;
+println!(<span class="s">"{:?}"</span>, r.rows);</pre></div>
+</div></section>
+
+<section id="limits" style="background:var(--wool2)"><div class="wrap">
+  <h2>What 0.1 does not do</h2>
+  <p class="sub">Stated here so nobody finds it in production. The full list is in <a href="https://github.com/intiamaru/awanadb/blob/main/docs/limits.md">docs/limits.md</a>.</p>
+  <div class="limits">
+    <ul class="plain">
+      <li><b>No replication yet.</b> A tenant is a directory; copy it after a checkpoint.</li>
+      <li><b>A subset of Cypher.</b> No list comprehensions, subqueries or <code>UNION</code>. Unsupported syntax fails; it never runs with another meaning.</li>
+      <li><b>One label per node.</b></li>
+      <li><b>A checkpoint rewrites the tenant's segment.</b> Sized for tenants up to a few gigabytes.</li>
+    </ul>
+    <ul class="plain">
+      <li><b>Measured on small graphs.</b> Up to 13.7 million edges per tenant, on one laptop. Larger is untested.</li>
+      <li><b>Whole-graph analytics are not the goal.</b> A vectorized engine can be faster on queries that scan everything.</li>
+      <li><b>No TLS in the server.</b> Put a reverse proxy in front.</li>
+      <li><b>New.</b> The storage format may change before 1.0.</li>
+    </ul>
+  </div>
+</div></section>
+
+<section><div class="wrap">
+  <div class="two">
+    <div><h2>The name</h2><p class="sub" style="margin:0"><i>Awana</i> is Quechua for loom, and for the act of weaving. Each weaver works their own cloth with their own pattern on the same kind of frame. That is the data model: one engine, a separate graph per tenant.</p></div>
+    <div><h2>Its sibling</h2><p class="sub" style="margin:0">If you already run Postgres and want no new system, <a href="https://quipugraph.fractalcode.xyz">quipu</a> gives you GraphRAG as a Postgres schema. awanadb is for when retrieval latency or the cost per tenant matters more than having one database.</p></div>
+  </div>
+</div></section>
+</main>
+<div class="band"></div>
+<footer><div class="wrap"><div class="row">
+  <span>awanadb · Apache-2.0 · built by <a href="https://fractalcode.xyz">Fractal Code</a></span>
+  <span><a href="https://github.com/intiamaru/awanadb">GitHub</a> · <a href="https://github.com/intiamaru/awanadb/blob/main/docs/cypher.md">Cypher reference</a> · <a href="https://github.com/intiamaru/awanadb/blob/main/docs/http-api.md">HTTP API</a></span>
+</div></div></footer>
+<script>
+// tabs
+document.querySelectorAll('.tabs button').forEach(b=>b.addEventListener('click',()=>{
+  document.querySelectorAll('.tabs button').forEach(x=>x.setAttribute('aria-selected',x===b));
+  document.querySelectorAll('.panel').forEach(p=>p.classList.toggle('on',p.id==='p-'+b.dataset.t));
+}));
+// the loom: warp threads, and one cloth per tenant, each with its own pattern
+(function(){
+  const NS='http://www.w3.org/2000/svg', warp=document.getElementById('warp'), cloths=document.getElementById('cloths');
+  for(let x=40;x<=384;x+=8){const l=document.createElementNS(NS,'line');l.setAttribute('x1',x);l.setAttribute('x2',x);l.setAttribute('y1',32);l.setAttribute('y2',340);warp.appendChild(l);}
+  const C=['var(--red)','var(--gold)','var(--indigo)','var(--teal)'];
+  const patterns=[
+    (i,j)=>{const d=Math.abs(i-6)+Math.abs((j%12)-6);return d%4===0?0:d%4===2?1:-1},           // diamonds
+    (i,j)=>{const z=(i+Math.abs((j%8)-4))%6;return z===0?2:z===3?1:-1},                         // zigzag
+    (i,j)=>{const s=((i>>1)+(j>>1))%4;return (i%4<2)===(j%4<2)?(s===0?3:0):-1}                  // steps
+  ];
+  patterns.forEach((p,t)=>{
+    const g=document.createElementNS(NS,'g'), x0=44+t*122, rows=[30,26,21][t];
+    for(let j=0;j<rows;j++)for(let i=0;i<13;i++){
+      const c=p(i,j); const r=document.createElementNS(NS,'rect');
+      r.setAttribute('x',x0+i*8);r.setAttribute('y',44+j*9);r.setAttribute('width',7.2);r.setAttribute('height',8);
+      r.setAttribute('fill',c<0?'currentColor':C[c]);r.setAttribute('opacity',c<0?.13:1);
+      g.appendChild(r);
+    }
+    cloths.appendChild(g);
+  });
+})();
+</script>
+</body>
+</html>

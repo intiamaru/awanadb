@@ -1,0 +1,18 @@
+[workspace]
+resolver = "2"
+members = ["crates/awanadb", "crates/awana-server"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/intiamaru/awanadb"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+# Panics unwind so the server can contain one in a single request (see Database::guarded).
+panic = "unwind"
+debug = false
+strip = true

@@ -1,0 +1,43 @@
+{
+ "hipporag2": {
+  "recall@2": 64.4,
+  "recall@5": 77.2,
+  "n": 1000,
+  "p50_ms": 2077,
+  "p95_ms": 3043,
+  "options": {
+   "mode": "graph",
+   "lexical": false,
+   "fact_k": 5,
+   "link_k": 5,
+   "passage_weight": 0.05,
+   "k": 5
+  },
+  "llm_filter": false
+ },
+ "graph": {
+  "recall@2": 63.2,
+  "recall@5": 78.0,
+  "n": 1000,
+  "p50_ms": 1946,
+  "p95_ms": 2897,
+  "options": {
+   "mode": "graph",
+   "k": 5
+  },
+  "llm_filter": false
+ },
+ "graph_fuse": {
+  "recall@2": 62.4,
+  "recall@5": 72.3,
+  "n": 1000,
+  "p50_ms": 2086,
+  "p95_ms": 3050,
+  "options": {
+   "mode": "graph",
+   "fuse": true,
+   "k": 5
+  },
+  "llm_filter": false
+ }
+}

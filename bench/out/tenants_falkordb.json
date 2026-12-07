@@ -1,0 +1,28 @@
+{
+ "engine": "falkordb",
+ "tenants": 2000,
+ "graph": "200 nodes, 1000 edges per tenant",
+ "idle_mb_no_tenants": 3.1,
+ "create_seconds": 28.0,
+ "mb_after_creating_all": 347.0,
+ "container_memory": "475.7MiB",
+ "first_query_per_tenant": {
+  "p50_ms": 0.426,
+  "p95_ms": 1.016,
+  "p99_ms": 1.683,
+  "max_ms": 13.86
+ },
+ "random_tenant": {
+  "p50_ms": 0.342,
+  "p95_ms": 0.553,
+  "p99_ms": 1.537,
+  "max_ms": 4.38
+ },
+ "hot_tenants": {
+  "p50_ms": 0.348,
+  "p95_ms": 0.47,
+  "p99_ms": 1.428,
+  "max_ms": 5.48
+ },
+ "mb_at_end": 360.4
+}

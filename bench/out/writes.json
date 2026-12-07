@@ -1,0 +1,10 @@
+{
+ "single_tx_per_s_one_client": 259,
+ "single_tx_per_s_eight_tenants": 494,
+ "batched_nodes_per_s": 576180,
+ "batched_edges_per_s": 507427,
+ "checkpoint_s_400k_rows": 0.07,
+ "reads_per_s_one_client": 16231,
+ "reads_per_s_eight_clients": 54210,
+ "server_mb": 70.3
+}
